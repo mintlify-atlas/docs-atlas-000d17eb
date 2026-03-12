@@ -1,0 +1,137 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Gorse",
+  "projectDescription": "AI-powered open-source recommender system engine with distributed architecture supporting classical and LLM-based rankers",
+  "theme": "aspen",
+  "primaryColor": "#62a9b6",
+  "lightColor": "#ef7d76",
+  "darkColor": "#151315",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/all-in-one",
+              "deployment/distributed",
+              "deployment/docker",
+              "deployment/configuration"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/data-model",
+              "concepts/recommenders",
+              "concepts/rankers",
+              "concepts/collaborative-filtering",
+              "concepts/multimodal-content"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/monitoring",
+              "operations/dashboard",
+              "operations/storage-backends",
+              "operations/security"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/llm-rankers",
+              "advanced/embedding-models",
+              "advanced/external-recommenders",
+              "advanced/optimization"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Resources",
+            "pages": [
+              "api/users",
+              "api/items",
+              "api/feedback"
+            ]
+          },
+          {
+            "group": "Recommendations",
+            "pages": [
+              "api/recommendations",
+              "api/item-neighbors",
+              "api/user-neighbors"
+            ]
+          },
+          {
+            "group": "System",
+            "pages": [
+              "api/health",
+              "api/measurements"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI Tools",
+        "groups": [
+          {
+            "group": "Command Line",
+            "pages": [
+              "cli/overview",
+              "cli/bench-llm",
+              "cli/bench-embedding"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Multi-source recommendations (latest, user-to-user, item-to-item, collaborative filtering)",
+    "Multimodal content support via embeddings (text, image, video)",
+    "AI-powered ranking with classical and LLM-based recommenders",
+    "Distributed architecture with master, worker, and server nodes",
+    "GUI dashboard for pipeline editing and system monitoring",
+    "RESTful API for data management and recommendations",
+    "Multiple storage backend support (MySQL, MongoDB, Postgres, ClickHouse, Redis)",
+    "Vector database integration (Milvus, Qdrant, Weaviate)"
+  ],
+  "publicApiSurface": [
+    "POST /api/feedback - Insert user feedback",
+    "GET /api/recommend/:user-id - Get personalized recommendations",
+    "GET /api/item/:item-id/neighbors - Get similar items",
+    "GET /api/user/:user-id/neighbors - Get similar users",
+    "POST /api/users - Insert or update users",
+    "POST /api/items - Insert or update items",
+    "GET /api/health - Health check endpoint",
+    "GET /api/measurements - Get system measurements",
+    "gorse-cli bench-llm - Benchmark LLM ranking models",
+    "gorse-cli bench-embedding - Benchmark embedding models",
+    "gorse-master - Master node for model training and management",
+    "gorse-server - Server node for API requests",
+    "gorse-worker - Worker node for offline recommendations",
+    "gorse-in-one - All-in-one node for single deployment"
+  ]
+}
