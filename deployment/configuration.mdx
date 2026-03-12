@@ -1,0 +1,626 @@
+---
+title: Configuration Reference
+description: Complete reference for Gorse configuration file options
+---
+
+# Configuration Reference
+
+Gorse uses TOML format for configuration. This page documents all available configuration options.
+
+## Configuration File Structure
+
+The configuration file is organized into several sections:
+
+```toml
+[database]          # Database connections
+[master]            # Master node settings
+[server]            # Server node settings
+[recommend]         # Recommendation engine
+[tracing]           # Distributed tracing
+[oidc]              # OpenID Connect authentication
+[openai]            # OpenAI/LLM integration
+[blob]              # Blob storage for models
+```
+
+## Database Configuration
+
+### Connection Settings
+
+```toml
+[database]
+# Cache store - use Redis for production
+cache_store = "redis://localhost:6379/0"
+
+# Data store - use MySQL, PostgreSQL, MongoDB, or ClickHouse
+data_store = "mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse"
+
+# Table naming prefix (optional)
+table_prefix = ""
+
+# Separate prefixes for cache and data tables
+cache_table_prefix = ""
+data_table_prefix = ""
+```
+
+#### Supported Data Stores
+
+<CodeGroup>
+
+```toml MySQL
+data_store = "mysql://[username[:password]@][protocol[(address)]]/dbname[?param=value]"
+
+# Examples
+data_store = "mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse"
+data_store = "mysql://root@tcp(mysql:3306)/gorse?charset=utf8mb4"
+```
+
+```toml PostgreSQL
+data_store = "postgres://username:password@host:port/database?param=value"
+data_store = "postgresql://username:password@host:port/database?param=value"
+
+# Examples
+data_store = "postgres://gorse:gorse_pass@localhost:5432/gorse?sslmode=disable"
+data_store = "postgresql://gorse:gorse_pass@postgres/gorse?sslmode=require"
+```
+
+```toml MongoDB
+data_store = "mongodb://[username:password@]host[:port][/database][?options]"
+data_store = "mongodb+srv://[username:password@]host[/database][?options]"
+
+# Examples
+data_store = "mongodb://root:password@localhost:27017/gorse?authSource=admin"
+data_store = "mongodb+srv://user:pass@cluster.mongodb.net/gorse"
+```
+
+```toml ClickHouse
+data_store = "clickhouse://username:password@host:port/database?param=value"
+data_store = "chhttp://username:password@host:port/database"
+data_store = "chhttps://username:password@host:port/database"
+
+# Examples
+data_store = "clickhouse://gorse:gorse_pass@localhost:9000/gorse"
+data_store = "chhttp://gorse:gorse_pass@clickhouse:8123/gorse"
+```
+
+```toml SQLite
+data_store = "sqlite:///path/to/database.db"
+
+# Examples
+data_store = "sqlite:///var/lib/gorse/data.db"
+data_store = "sqlite:///tmp/gorse.db"
+```
+
+</CodeGroup>
+
+#### Supported Cache Stores
+
+<CodeGroup>
+
+```toml Redis
+cache_store = "redis://[user:password@]host:port/db"
+cache_store = "rediss://[user:password@]host:port/db"  # SSL
+
+# Redis Cluster
+cache_store = "redis+cluster://[user:password@]host:port?addr=host2:port2&addr=host3:port3"
+cache_store = "rediss+cluster://[user:password@]host:port?addr=host2:port2"
+
+# Examples
+cache_store = "redis://localhost:6379/0"
+cache_store = "redis://user:pass@redis:6379/1"
+cache_store = "redis+cluster://node1:7000?addr=node2:7001&addr=node3:7002"
+```
+
+```toml MySQL/PostgreSQL/MongoDB
+# You can also use databases as cache stores
+cache_store = "mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse"
+cache_store = "postgres://gorse:gorse_pass@localhost/gorse?sslmode=disable"
+cache_store = "mongodb://root:password@localhost:27017/gorse?authSource=admin"
+```
+
+```toml SQLite
+cache_store = "sqlite:///var/lib/gorse/cache.db"
+```
+
+</CodeGroup>
+
+### MySQL Options
+
+```toml
+[database.mysql]
+# Transaction isolation level
+isolation_level = "READ-UNCOMMITTED"
+# Options: READ-UNCOMMITTED, READ-COMMITTED, REPEATABLE-READ, SERIALIZABLE
+
+# Maximum number of open connections (0 = driver default)
+max_open_conns = 64
+
+# Maximum number of idle connections (0 = driver default)
+max_idle_conns = 64
+
+# Maximum connection lifetime (0 = unlimited)
+conn_max_lifetime = "5m"
+```
+
+### PostgreSQL Options
+
+```toml
+[database.postgres]
+# Maximum number of open connections
+max_open_conns = 64
+
+# Maximum number of idle connections
+max_idle_conns = 64
+
+# Maximum connection lifetime
+conn_max_lifetime = "1m"
+```
+
+### Redis Options
+
+```toml
+[database.redis]
+# Maximum number of search results for FT.SEARCH with LIMIT
+max_search_results = 10000
+```
+
+## Master Node Configuration
+
+```toml
+[master]
+# gRPC port for worker/server communication
+port = 8086
+host = "0.0.0.0"
+
+# HTTP port for dashboard and metrics
+http_port = 8088
+http_host = "0.0.0.0"
+
+# CORS settings for dashboard
+http_cors_domains = [".*"]  # ".*" allows all domains
+http_cors_methods = ["GET", "POST", "PUT", "DELETE", "PATCH"]
+
+# Number of concurrent jobs (recommend: number of CPU cores)
+n_jobs = 4
+
+# Metadata synchronization timeout
+meta_timeout = "10s"
+
+# Dashboard authentication (optional but recommended)
+dashboard_user_name = "admin"
+dashboard_password = "your_secure_password"
+
+# Redact sensitive information in dashboard
+dashboard_redacted = false
+
+# Admin API key for privileged operations
+admin_api_key = "your_secret_admin_key"
+```
+
+### SSL/TLS for gRPC
+
+```toml
+[master]
+ssl_mode = true
+ssl_ca = "/path/to/ca.crt"
+ssl_cert = "/path/to/server.crt"
+ssl_key = "/path/to/server.key"
+```
+
+## Server Node Configuration
+
+```toml
+[server]
+# API key for client authentication (optional)
+api_key = "your_api_key"
+
+# Default number of items to return in recommendations
+default_n = 10
+
+# Clock error tolerance in distributed systems
+clock_error = "5s"
+
+# Automatically insert users when they appear in feedback
+auto_insert_user = true
+
+# Automatically insert items when they appear in feedback
+auto_insert_item = true
+
+# Server-side cache expiration time
+cache_expire = "10s"
+```
+
+## Recommendation Configuration
+
+### General Settings
+
+```toml
+[recommend]
+# Number of recommendations to cache per user
+cache_size = 100
+
+# How long to keep recommendations cached
+cache_expire = "72h"
+
+# Number of recent feedback items to use for online recommendations
+context_size = 100
+
+# Time-to-live for active users (days). 0 = disabled
+# Recommendations won't be cached for inactive users
+active_user_ttl = 0
+```
+
+### Data Source
+
+```toml
+[recommend.data_source]
+# Feedback types considered as positive signals
+positive_feedback_types = ["star", "like", "purchase", "read>=3"]
+
+# Feedback types considered as read/view events
+read_feedback_types = ["read", "view"]
+
+# Time-to-live for positive feedback (days). 0 = disabled
+positive_feedback_ttl = 0
+
+# Time-to-live for items (days). 0 = disabled
+item_ttl = 0
+```
+
+#### Feedback Type Expressions
+
+Feedback types support expressions:
+
+```toml
+# Exact match
+positive_feedback_types = ["purchase"]
+
+# With value threshold
+positive_feedback_types = ["rating>=4", "watch_time>=300"]
+
+# Multiple types
+positive_feedback_types = ["star", "like", "share", "rating>=4"]
+```
+
+### Non-Personalized Recommenders
+
+Create leaderboards and trending lists:
+
+```toml
+[[recommend.non-personalized]]
+name = "most_starred_weekly"
+score = "count(feedback, .FeedbackType == 'star')"
+filter = "(now() - item.Timestamp).Hours() < 168"
+
+[[recommend.non-personalized]]
+name = "trending_today"
+score = "count(feedback, .FeedbackType in ['like', 'share'])"
+filter = "(now() - item.Timestamp).Hours() < 24"
+```
+
+**Score function**: Expression to calculate item score
+**Filter**: Expression to filter items (optional)
+
+### Item-to-Item Recommenders
+
+```toml
+[[recommend.item-to-item]]
+name = "similar_by_embedding"
+type = "embedding"
+column = "item.Labels.embedding"
+
+[[recommend.item-to-item]]
+name = "similar_by_tags"
+type = "tags"
+column = "item.Labels"
+
+[[recommend.item-to-item]]
+name = "similar_by_users"
+type = "users"
+column = ""
+
+[[recommend.item-to-item]]
+name = "similar_by_chat"
+type = "chat"
+column = "item.Comment"
+prompt = "Find similar items based on description"
+```
+
+**Types:**
+- `embedding`: Euclidean distance between embeddings
+- `tags`: Number of common tags
+- `users`: Number of common users who interacted
+- `chat`: LLM-based similarity (requires OpenAI config)
+- `auto`: Automatically select best method
+
+### User-to-User Recommenders
+
+```toml
+[[recommend.user-to-user]]
+name = "similar_users"
+type = "items"
+column = ""
+
+[[recommend.user-to-user]]
+name = "similar_by_tags"
+type = "tags"
+column = "user.Labels"
+
+[[recommend.user-to-user]]
+name = "similar_by_embedding"
+type = "embedding"
+column = "user.Labels.embedding"
+```
+
+**Types:**
+- `embedding`: Euclidean distance between embeddings
+- `tags`: Number of common tags
+- `items`: Number of common items interacted with
+- `auto`: Automatically select best method
+
+### Collaborative Filtering
+
+```toml
+[recommend.collaborative]
+# Type of collaborative filtering
+type = "mf"  # "mf" for matrix factorization, "none" to disable
+
+# How often to retrain the model
+fit_period = "60m"
+
+# Number of training epochs
+fit_epoch = 100
+
+# How often to run hyperparameter optimization (0 to disable)
+optimize_period = "360m"
+
+# Number of optimization trials
+optimize_trials = 10
+
+[recommend.collaborative.early_stopping]
+# Stop training if no improvement after N epochs
+patience = 10
+```
+
+### External Recommenders
+
+Integrate external recommendation sources:
+
+```toml
+[[recommend.external]]
+name = "trending"
+script = """
+const response = fetch("https://api.example.com/trending");
+if (!response.ok) {
+  throw new Error(`${response.status} ${response.body}`);
+}
+const data = JSON.parse(response.body);
+data.items.map((item) => item.id)
+"""
+```
+
+### Replacement Strategy
+
+```toml
+[recommend.replacement]
+# Replace consumed items back into recommendations
+enable_replacement = false
+
+# Decay factor for items from positive feedback (0-1)
+positive_replacement_decay = 0.8
+
+# Decay factor for items from read feedback (0-1)
+read_replacement_decay = 0.6
+```
+
+### Ranker Configuration
+
+```toml
+[recommend.ranker]
+# Ranker type: "none", "fm" (factorization machines), or "llm"
+type = "fm"
+
+# Recommenders to use for candidate generation
+recommenders = [
+  "latest",
+  "collaborative",
+  "non-personalized/most_starred_weekly",
+  "item-to-item/similar_by_embedding"
+]
+
+# Cache expiration for inactive user recommendations
+cache_expire = "120h"
+
+# Model training period
+fit_period = "60m"
+fit_epoch = 100
+
+# Hyperparameter optimization
+optimize_period = "360m"
+optimize_trials = 10
+
+# LLM-based reranker settings (when type = "llm")
+query_template = """
+You are a recommendation system. Given a user interested in:
+{% for item in feedback -%}
+- {{ item.Comment }}
+{% endfor -%}
+Please rank the following items.
+"""
+
+document_template = '{{ item.Comment | replace(",", " ") }}'
+
+[recommend.ranker.early_stopping]
+patience = 10
+
+[recommend.ranker.reranker_api]
+# External reranker API (Jina-compatible)
+auth_token = "your_api_token"
+model = "qwen3-rerank"
+url = "https://api.example.com/v1/reranks"
+```
+
+### Fallback Recommenders
+
+```toml
+[recommend.fallback]
+# Recommenders to use when cache is empty
+recommenders = ["item-to-item/similar_by_embedding", "latest"]
+```
+
+## Tracing Configuration
+
+```toml
+[tracing]
+enable_tracing = false
+
+# Exporter type: "zipkin", "otlp", or "otlphttp"
+exporter = "otlp"
+
+# Collector endpoint
+collector_endpoint = "http://localhost:4317"
+
+# Sampling strategy: "always", "never", or "ratio"
+sampler = "always"
+
+# Sampling ratio (when sampler = "ratio")
+ratio = 0.1
+```
+
+## OpenID Connect (OIDC)
+
+```toml
+[oidc]
+enable = false
+issuer = "https://accounts.google.com"
+client_id = "your_client_id"
+client_secret = "your_client_secret"
+redirect_url = "http://localhost:8088/callback/oauth2"
+```
+
+## OpenAI / LLM Integration
+
+```toml
+[openai]
+# Base URL for OpenAI-compatible API
+base_url = "http://localhost:11434/v1"  # Ollama example
+
+# API authentication token
+auth_token = "ollama"
+
+# Chat completion model
+chat_completion_model = "qwen2.5"
+chat_completion_rpm = 15000  # Requests per minute
+chat_completion_tpm = 1200000  # Tokens per minute
+
+# Embedding model
+embedding_model = "mxbai-embed-large"
+embedding_dimensions = 1024
+embedding_rpm = 1800
+embedding_tpm = 1200000
+
+# Log file for API calls
+log_file = "openai.log"
+```
+
+## Blob Storage
+
+Configure storage for model files:
+
+```toml
+[blob]
+# Storage URI
+uri = "/var/lib/gorse/blob"
+```
+
+### Storage Options
+
+<CodeGroup>
+
+```toml Local Filesystem
+[blob]
+uri = "/var/lib/gorse/blob"
+```
+
+```toml Amazon S3
+[blob]
+uri = "s3://my-bucket/gorse-models"
+
+[blob.s3]
+endpoint = "s3.amazonaws.com"  # Or custom endpoint
+access_key_id = "YOUR_ACCESS_KEY"
+secret_access_key = "YOUR_SECRET_KEY"
+```
+
+```toml Google Cloud Storage
+[blob]
+uri = "gs://my-bucket/gorse-models"
+
+[blob.gcs]
+credentials_file = "/path/to/credentials.json"
+```
+
+```toml Azure Blob Storage
+[blob]
+uri = "az://container/gorse-models"
+
+[blob.azure]
+endpoint = ""  # Optional, defaults to https://<account>.blob.core.windows.net
+account_name = "youraccount"
+account_key = "your_account_key"
+# Or use connection string
+connection_string = "DefaultEndpointsProtocol=https;AccountName=..."
+```
+
+</CodeGroup>
+
+## Environment Variable Overrides
+
+You can override configuration values using environment variables:
+
+| Environment Variable | Config Key |
+|---------------------|------------|
+| `GORSE_CACHE_STORE` | `database.cache_store` |
+| `GORSE_DATA_STORE` | `database.data_store` |
+| `GORSE_TABLE_PREFIX` | `database.table_prefix` |
+| `GORSE_MASTER_PORT` | `master.port` |
+| `GORSE_MASTER_HOST` | `master.host` |
+| `GORSE_MASTER_HTTP_PORT` | `master.http_port` |
+| `GORSE_MASTER_JOBS` | `master.n_jobs` |
+| `GORSE_DASHBOARD_USER_NAME` | `master.dashboard_user_name` |
+| `GORSE_DASHBOARD_PASSWORD` | `master.dashboard_password` |
+| `GORSE_ADMIN_API_KEY` | `master.admin_api_key` |
+| `GORSE_SERVER_API_KEY` | `server.api_key` |
+| `GORSE_BLOB_URI` | `blob.uri` |
+| `S3_ENDPOINT` | `blob.s3.endpoint` |
+| `S3_ACCESS_KEY_ID` | `blob.s3.access_key_id` |
+| `S3_SECRET_ACCESS_KEY` | `blob.s3.secret_access_key` |
+| `OPENAI_BASE_URL` | `openai.base_url` |
+| `OPENAI_AUTH_TOKEN` | `openai.auth_token` |
+
+Example:
+
+```bash
+export GORSE_CACHE_STORE="redis://redis:6379/0"
+export GORSE_DATA_STORE="mysql://gorse:pass@tcp(mysql:3306)/gorse"
+./gorse-in-one --config config.toml
+```
+
+## Complete Example
+
+See the [example configuration file](https://github.com/gorse-io/gorse/blob/master/config/config.toml) in the Gorse repository for a complete, production-ready configuration.
+
+## Validation
+
+Gorse validates the configuration on startup. Common validation errors:
+
+- **Invalid database URL**: Check connection string format
+- **Invalid feedback type expression**: Check expression syntax
+- **Duplicate recommender names**: Each recommender must have unique name
+- **Empty ranker.recommenders**: Must specify at least one recommender
+- **Invalid ranker configuration**: Can't use multiple recommenders when type is "none"
+
+## Next Steps
+
+- [Deploy all-in-one instance](/deployment/all-in-one)
+- [Deploy distributed cluster](/deployment/distributed)
+- [Set up Docker deployment](/deployment/docker)

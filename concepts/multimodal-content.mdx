@@ -1,0 +1,508 @@
+---
+title: Multimodal Content Recommendations
+description: Embedding-based recommendations for text, images, and video
+---
+
+Gorse supports multimodal content recommendations by leveraging embedding vectors. This enables content-based filtering for text descriptions, images, videos, and any other modality that can be embedded.
+
+## What Are Embeddings?
+
+Embeddings are dense vector representations that capture semantic meaning. Similar content has similar embeddings.
+
+**Examples:**
+- **Text**: `"action movie with car chases"` → `[0.23, -0.45, 0.12, ...]`
+- **Image**: Product photo → `[0.67, 0.34, -0.21, ...]`
+- **Video**: Movie trailer → `[0.11, -0.33, 0.55, ...]`
+
+**Key Property:** Distance between embeddings correlates with semantic similarity.
+
+## Embedding-Based Item-to-Item
+
+### Configuration
+
+```toml
+[[recommend.item-to-item]]
+name = "content_similar"
+type = "embedding"
+column = "item.Labels.embedding"
+```
+
+### How It Works
+
+<Steps>
+  <Step title="Embedding Generation">
+    Generate embeddings externally (using OpenAI, sentence-transformers, CLIP, etc.) and store in item labels.
+  </Step>
+  
+  <Step title="Index Building">
+    Gorse builds an HNSW (Hierarchical Navigable Small World) index for fast nearest neighbor search.
+  </Step>
+  
+  <Step title="Similarity Search">
+    For each item, find K nearest neighbors using Euclidean distance:
+    ```
+    similarity = 1.0 / (1.0 + distance)
+    ```
+  </Step>
+  
+  <Step title="Recommendation">
+    Return similar items based on user's interaction history.
+  </Step>
+</Steps>
+
+### Data Preparation
+
+Store embeddings in item labels:
+
+```json
+{
+  "item_id": "movie_123",
+  "labels": {
+    "title": "Inception",
+    "description": "A thief who steals corporate secrets through dream-sharing technology...",
+    "embedding": [0.023, -0.145, 0.312, ...],  // 768-dimensional vector
+    "image_embedding": [0.456, 0.234, -0.123, ...]  // From movie poster
+  }
+}
+```
+
+**Important:** All embeddings must have the same dimensionality.
+
+## Text Embeddings
+
+### OpenAI Embeddings
+
+Generate embeddings using OpenAI's API:
+
+```python
+import openai
+import requests
+
+client = openai.Client(api_key="your-api-key")
+
+def generate_text_embedding(text):
+    response = client.embeddings.create(
+        model="text-embedding-3-small",
+        input=text
+    )
+    return response.data[0].embedding
+
+# Generate for item
+item_text = "Action thriller with stunning cinematography and complex plot"
+embedding = generate_text_embedding(item_text)
+
+# Insert into Gorse
+requests.post("http://localhost:8087/api/item", json={
+    "item_id": "movie_456",
+    "labels": {
+        "description": item_text,
+        "embedding": embedding
+    }
+})
+```
+
+### Sentence Transformers (Self-Hosted)
+
+Use open-source models for free embedding generation:
+
+```python
+from sentence_transformers import SentenceTransformer
+import requests
+
+model = SentenceTransformer('all-MiniLM-L6-v2')  # 384 dimensions
+
+def generate_embedding(text):
+    return model.encode(text).tolist()
+
+# Batch processing for efficiency
+texts = [
+    "Romantic comedy set in Paris",
+    "Sci-fi epic with space battles",
+    "Documentary about climate change"
+]
+
+embeddings = model.encode(texts)
+
+for item_id, text, emb in zip(item_ids, texts, embeddings):
+    requests.post("http://localhost:8087/api/item", json={
+        "item_id": item_id,
+        "labels": {
+            "description": text,
+            "embedding": emb.tolist()
+        }
+    })
+```
+
+**Popular Models:**
+- `all-MiniLM-L6-v2`: Fast, 384 dimensions
+- `all-mpnet-base-v2`: Balanced, 768 dimensions
+- `paraphrase-multilingual-MiniLM-L12-v2`: Multilingual, 384 dimensions
+
+## Image Embeddings
+
+### CLIP Embeddings
+
+CLIP (Contrastive Language-Image Pre-training) creates aligned embeddings for images and text:
+
+```python
+import torch
+import clip
+from PIL import Image
+import requests
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model, preprocess = clip.load("ViT-B/32", device=device)
+
+def generate_image_embedding(image_path):
+    image = preprocess(Image.open(image_path)).unsqueeze(0).to(device)
+    with torch.no_grad():
+        embedding = model.encode_image(image)
+    return embedding.cpu().numpy().flatten().tolist()
+
+# Generate for product image
+image_emb = generate_image_embedding("product_photo.jpg")
+
+requests.post("http://localhost:8087/api/item", json={
+    "item_id": "product_789",
+    "labels": {
+        "image_url": "https://example.com/product.jpg",
+        "image_embedding": image_emb
+    }
+})
+```
+
+### ResNet Embeddings
+
+Use ResNet for image feature extraction:
+
+```python
+import torch
+import torchvision.models as models
+import torchvision.transforms as transforms
+from PIL import Image
+
+model = models.resnet50(pretrained=True)
+model = torch.nn.Sequential(*list(model.children())[:-1])  # Remove final layer
+model.eval()
+
+transform = transforms.Compose([
+    transforms.Resize(256),
+    transforms.CenterCrop(224),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+])
+
+def generate_resnet_embedding(image_path):
+    image = Image.open(image_path)
+    image_tensor = transform(image).unsqueeze(0)
+    with torch.no_grad():
+        embedding = model(image_tensor)
+    return embedding.squeeze().numpy().tolist()
+
+embedding = generate_resnet_embedding("product.jpg")
+# embedding is 2048-dimensional vector
+```
+
+## Video Embeddings
+
+### Frame Averaging
+
+Simple approach: average frame embeddings:
+
+```python
+import cv2
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer('clip-ViT-B-32')
+
+def generate_video_embedding(video_path, sample_rate=30):
+    cap = cv2.VideoCapture(video_path)
+    frame_embeddings = []
+    
+    frame_count = 0
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+        
+        if frame_count % sample_rate == 0:  # Sample every 30 frames
+            # Convert BGR to RGB
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            # Generate embedding
+            emb = model.encode(Image.fromarray(frame_rgb))
+            frame_embeddings.append(emb)
+        
+        frame_count += 1
+    
+    cap.release()
+    
+    # Average all frame embeddings
+    return np.mean(frame_embeddings, axis=0).tolist()
+
+video_emb = generate_video_embedding("trailer.mp4")
+```
+
+### Video Understanding Models
+
+Use specialized video models:
+
+```python
+from transformers import VideoMAEFeatureExtractor, VideoMAEModel
+import torch
+
+feature_extractor = VideoMAEFeatureExtractor.from_pretrained("MCG-NJU/videomae-base")
+model = VideoMAEModel.from_pretrained("MCG-NJU/videomae-base")
+
+def generate_video_embedding(video_frames):
+    # video_frames: list of PIL images
+    inputs = feature_extractor(video_frames, return_tensors="pt")
+    with torch.no_grad():
+        outputs = model(**inputs)
+    # Pool the sequence output
+    embedding = outputs.last_hidden_state.mean(dim=1).squeeze()
+    return embedding.numpy().tolist()
+```
+
+## LLM-Based Embedding Generation
+
+Use Gorse's built-in LLM integration for automatic embedding generation:
+
+```toml
+[[recommend.item-to-item]]
+name = "semantic_similar"
+type = "chat"
+column = "item.Labels.description"
+prompt = "Generate an embedding for this item that captures its key features and appeal."
+
+[openai]
+base_url = "https://api.openai.com/v1"
+auth_token = "${OPENAI_API_KEY}"
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 1536
+```
+
+Gorse will automatically:
+1. Extract `item.Labels.description`
+2. Call OpenAI embedding API
+3. Build similarity index
+4. Generate recommendations
+
+**Supported Providers:**
+- OpenAI
+- Azure OpenAI
+- Any OpenAI-compatible API (LocalAI, Ollama, etc.)
+
+## Multimodal Fusion
+
+Combine multiple embedding types:
+
+```toml
+# Text-based similarity
+[[recommend.item-to-item]]
+name = "text_similar"
+type = "embedding"
+column = "item.Labels.text_embedding"
+
+# Image-based similarity
+[[recommend.item-to-item]]
+name = "image_similar"
+type = "embedding"
+column = "item.Labels.image_embedding"
+
+# Combine with ranker
+[recommend.ranker]
+type = "fm"
+recommenders = [
+  "item-to-item/text_similar",
+  "item-to-item/image_similar",
+  "collaborative"
+]
+```
+
+The FM ranker learns optimal weights for each modality.
+
+## Embedding Best Practices
+
+<AccordionGroup>
+  <Accordion title="Normalize embeddings">
+    Some models produce unnormalized embeddings. Normalize to unit length for consistent distance calculations:
+    
+    ```python
+    import numpy as np
+    
+    def normalize(embedding):
+        norm = np.linalg.norm(embedding)
+        return (embedding / norm).tolist()
+    ```
+  </Accordion>
+  
+  <Accordion title="Use consistent dimensions">
+    All embeddings in a single recommender must have the same dimensionality. Mixing 384-dim and 768-dim vectors will fail.
+  </Accordion>
+  
+  <Accordion title="Choose appropriate models">
+    - **E-commerce**: CLIP for product images
+    - **Content platforms**: Sentence transformers for articles
+    - **Video streaming**: Video understanding models
+    - **Multilingual**: Multilingual embedding models
+  </Accordion>
+  
+  <Accordion title="Cache embeddings">
+    Embedding generation is expensive. Cache results and only regenerate when content changes.
+  </Accordion>
+  
+  <Accordion title="Monitor embedding quality">
+    Test similarity results manually. Similar items should have high similarity scores.
+  </Accordion>
+</AccordionGroup>
+
+## Performance Optimization
+
+### HNSW Index Parameters
+
+Gorse uses HNSW for O(log N) search instead of O(N) brute force:
+
+- **Memory Usage**: ~4KB per item per embedding
+- **Build Time**: Linear in dataset size
+- **Query Time**: Sub-millisecond for millions of items
+
+### Batch Processing
+
+Generate embeddings in batches for efficiency:
+
+```python
+from sentence_transformers import SentenceTransformer
+import requests
+
+model = SentenceTransformer('all-MiniLM-L6-v2')
+
+# Batch size 32 for optimal GPU utilization
+batch_size = 32
+for i in range(0, len(items), batch_size):
+    batch = items[i:i+batch_size]
+    texts = [item['description'] for item in batch]
+    embeddings = model.encode(texts, batch_size=batch_size)
+    
+    # Bulk insert
+    for item, emb in zip(batch, embeddings):
+        item['labels']['embedding'] = emb.tolist()
+    
+    requests.post("http://localhost:8087/api/items", json=batch)
+```
+
+## Example: E-Commerce Product Recommendations
+
+### Generate Product Embeddings
+
+```python
+import torch
+import clip
+from sentence_transformers import SentenceTransformer
+import requests
+from PIL import Image
+
+# Initialize models
+clip_model, preprocess = clip.load("ViT-B/32")
+text_model = SentenceTransformer('all-MiniLM-L6-v2')
+
+def generate_product_embedding(product_id, title, description, image_path):
+    # Text embedding
+    text = f"{title}. {description}"
+    text_emb = text_model.encode(text)
+    
+    # Image embedding
+    image = preprocess(Image.open(image_path)).unsqueeze(0)
+    with torch.no_grad():
+        image_emb = clip_model.encode_image(image).squeeze().numpy()
+    
+    # Insert into Gorse
+    requests.post("http://localhost:8087/api/item", json={
+        "item_id": product_id,
+        "labels": {
+            "title": title,
+            "description": description,
+            "text_embedding": text_emb.tolist(),
+            "image_embedding": image_emb.tolist()
+        }
+    })
+
+# Process products
+for product in products:
+    generate_product_embedding(
+        product['id'],
+        product['title'],
+        product['description'],
+        product['image_path']
+    )
+```
+
+### Configure Recommenders
+
+```toml
+# Text-based product similarity
+[[recommend.item-to-item]]
+name = "description_similar"
+type = "embedding"
+column = "item.Labels.text_embedding"
+
+# Visual similarity
+[[recommend.item-to-item]]
+name = "visual_similar"
+type = "embedding"
+column = "item.Labels.image_embedding"
+
+# Combine with purchase history
+[recommend.collaborative]
+type = "mf"
+fit_period = "60m"
+
+# Rank using all signals
+[recommend.ranker]
+type = "fm"
+recommenders = [
+  "collaborative",
+  "item-to-item/description_similar",
+  "item-to-item/visual_similar"
+]
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Similar items are not actually similar">
+    **Causes:**
+    - Wrong embedding model for your domain
+    - Poor quality input data
+    - Embeddings not normalized
+    
+    **Solutions:**
+    - Try different embedding models
+    - Improve input text/image quality
+    - Normalize embeddings to unit length
+  </Accordion>
+  
+  <Accordion title="Dimension mismatch errors">
+    **Error:** "invalid column dimension"
+    
+    **Cause:** Items have embeddings with different dimensions
+    
+    **Solution:** Ensure all embeddings use the same model and dimension
+  </Accordion>
+  
+  <Accordion title="Slow recommendation queries">
+    **Causes:**
+    - HNSW index not built yet
+    - Very high dimensionality (>2048)
+    
+    **Solutions:**
+    - Wait for index building to complete
+    - Use dimensionality reduction (PCA) if needed
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+- [Recommenders](/concepts/recommenders) - Item-to-item configuration
+- [Rankers](/concepts/rankers) - Combining multimodal signals
+- [Data Model](/concepts/data-model) - Storing embeddings in labels

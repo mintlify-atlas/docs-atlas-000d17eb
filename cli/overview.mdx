@@ -1,0 +1,83 @@
+---
+title: 'CLI Tools Overview'
+description: 'Command-line tools for benchmarking and testing Gorse'
+---
+
+## Introduction
+
+Gorse CLI (`gorse-cli`) is a command-line tool that provides utilities for benchmarking and evaluating different models used in Gorse recommendations. It helps you test LLM-based ranking models and embedding models against your dataset to compare their performance.
+
+## Installation
+
+### From Source
+
+Build the CLI from the Gorse repository:
+
+```bash
+cd cmd/gorse-cli
+go build -o gorse-cli
+```
+
+### Using Go Install
+
+```bash
+go install github.com/gorse-io/gorse/cmd/gorse-cli@latest
+```
+
+## Available Commands
+
+The CLI provides the following commands:
+
+| Command | Description |
+|---------|-------------|
+| `bench-llm` | Benchmark LLM models for ranking recommendations |
+| `bench-embedding` | Benchmark embedding models for item-to-item similarity |
+
+## Global Flags
+
+These flags are available for all commands:
+
+| Flag | Shorthand | Default | Description |
+|------|-----------|---------|-------------|
+| `--config` | `-c` | `""` | Path to Gorse configuration file |
+| `--jobs` | `-j` | Number of CPUs | Number of parallel jobs to run |
+
+## Usage
+
+To see help information:
+
+```bash
+gorse-cli --help
+```
+
+To see help for a specific command:
+
+```bash
+gorse-cli bench-llm --help
+gorse-cli bench-embedding --help
+```
+
+## Configuration
+
+All commands require a Gorse configuration file specified via the `--config` flag. This configuration file should contain:
+
+- Database connection settings to load your dataset
+- Recommendation settings (positive feedback types, read feedback types, etc.)
+- Model-specific configurations (LLM API settings, embedding model settings)
+
+Example:
+
+```bash
+gorse-cli bench-llm --config /path/to/config.toml
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Benchmark LLM Models" icon="robot" href="/cli/bench-llm">
+    Test LLM-based ranking models for recommendation reranking
+  </Card>
+  <Card title="Benchmark Embedding Models" icon="vector-square" href="/cli/bench-embedding">
+    Evaluate embedding models for item-to-item similarity
+  </Card>
+</CardGroup>

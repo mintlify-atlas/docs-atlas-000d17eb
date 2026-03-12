@@ -1,0 +1,294 @@
+---
+title: 'bench-embedding'
+description: 'Benchmark embedding models for item-to-item similarity'
+---
+
+## Overview
+
+The `bench-embedding` command benchmarks embedding models for item-to-item similarity and recommendation. It evaluates how well embeddings capture item relationships by testing few-shot recommendation scenarios.
+
+## What It Does
+
+The benchmark:
+
+1. **Loads your dataset** from the configured database
+2. **Splits data** using a "latest-N" strategy (keeps last N interactions per user for testing)
+3. **Extracts embeddings** from item metadata or generates them via an embedding API
+4. **Evaluates recommendations** using distance between candidate embeddings and user history
+5. **Computes metrics** (NDCG, Precision, Recall) at a specified K value
+6. **Outputs results** in a summary table
+
+This simulates a "few-shot" recommendation scenario where you recommend items similar to a user's recent history.
+
+## Usage
+
+```bash
+gorse-cli bench-embedding --config <config-file> [flags]
+```
+
+## Flags
+
+| Flag | Shorthand | Type | Default | Description |
+|------|-----------|------|---------|-------------|
+| `--config` | `-c` | string | `""` | **Required.** Path to Gorse configuration file |
+| `--jobs` | `-j` | int | Number of CPUs | Number of parallel jobs |
+| `--embedding-column` | | string | `""` | Expression to extract embedding from item metadata |
+| `--text-column` | | string | `""` | Expression to extract text for embedding generation |
+| `--embedding-model` | | string | From config | Override embedding model name |
+| `--embedding-dimensions` | | int | `0` | Embedding dimensions for API-generated embeddings |
+| `--shots` | `-s` | int | MaxInt | Number of items to keep per user for training |
+| `--top` | `-k` | int | `10` | Number of top-K items to evaluate |
+
+<Note>
+  Either `--embedding-column` or `--text-column` is **required**. Use `--embedding-column` for pre-computed embeddings stored in item metadata, or `--text-column` to generate embeddings from text via an API.
+</Note>
+
+## Example Commands
+
+### Using Pre-computed Embeddings
+
+```bash
+gorse-cli bench-embedding \
+  --config config.toml \
+  --embedding-column 'item.Labels["embedding"]' \
+  --top 10
+```
+
+This extracts embeddings from the `"embedding"` key in item labels.
+
+### Generating Embeddings from Text
+
+```bash
+gorse-cli bench-embedding \
+  --config config.toml \
+  --text-column 'item.Labels["title"] + " " + item.Labels["description"]' \
+  --embedding-model text-embedding-3-small \
+  --embedding-dimensions 512 \
+  --top 10
+```
+
+This generates embeddings by:
+1. Extracting text using the expression
+2. Calling the embedding API for each item
+3. Using the resulting embeddings for evaluation
+
+### Few-Shot Evaluation
+
+```bash
+gorse-cli bench-embedding \
+  --config config.toml \
+  --embedding-column 'item.Labels["embedding"]' \
+  --shots 5 \
+  --top 10
+```
+
+This limits training to the last 5 interactions per user, simulating cold-start scenarios.
+
+### Comparing Multiple Models
+
+Run the command multiple times with different models:
+
+```bash
+# Test small model
+gorse-cli bench-embedding \
+  --config config.toml \
+  --text-column 'item.Labels["title"]' \
+  --embedding-model text-embedding-3-small \
+  --embedding-dimensions 512
+
+# Test large model
+gorse-cli bench-embedding \
+  --config config.toml \
+  --text-column 'item.Labels["title"]' \
+  --embedding-model text-embedding-3-large \
+  --embedding-dimensions 1024
+```
+
+## Configuration Requirements
+
+### Database Settings
+
+```toml
+[database]
+data_store = "mysql://user:password@localhost:3306/gorse"
+data_table_prefix = "gorse_"
+```
+
+### Recommendation Settings
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["click", "purchase"]
+read_feedback_types = ["read"]
+item_ttl = 0
+positive_feedback_ttl = 0
+```
+
+### OpenAI Settings (for text-to-embedding generation)
+
+```toml
+[openai]
+auth_token = "sk-your-api-key"
+base_url = "https://api.openai.com/v1"
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 512
+```
+
+## Expression Syntax
+
+The `--embedding-column` and `--text-column` flags accept Go expressions evaluated against each item:
+
+### Available Variables
+
+- `item.ItemId` - Item identifier (string)
+- `item.Labels` - Item metadata (map[string]any)
+- `item.Categories` - Item categories ([]string)
+- `item.Timestamp` - Item creation time
+- `item.Comment` - Item description
+
+### Example Expressions
+
+```bash
+# Extract embedding from labels
+--embedding-column 'item.Labels["embedding"]'
+
+# Combine multiple text fields
+--text-column 'item.Labels["title"] + ". " + item.Comment'
+
+# Use category as text
+--text-column 'item.Categories[0]'
+
+# Conditional text
+--text-column 'item.Labels["description"] != nil ? item.Labels["description"] : item.ItemId'
+```
+
+## Sample Output
+
+```
++-------+--------+--------+---------------+
+|       | #USERS | #ITEMS | #INTERACTIONS |
++-------+--------+--------+---------------+
+| total | 1000   | 5000   | 50000         |
+| train | 950    | 4800   | 45000         |
+| test  | 800    | 3500   | 5000          |
++-------+--------+--------+---------------+
+
++---------------------------------+----------+---------------+-------------+
+| EMBEDDING MODEL                 | NDCG@10  | PRECISION@10  | RECALL@10   |
++---------------------------------+----------+---------------+-------------+
+| text-embedding-3-small (512)    | 0.2845   | 0.0521        | 0.1234      |
++---------------------------------+----------+---------------+-------------+
+```
+
+## Understanding the Results
+
+### Dataset Split
+
+The first table shows:
+- **#users**: Number of users with at least one interaction
+- **#items**: Number of items with at least one interaction
+- **#interactions**: Total positive feedback records
+
+Note that test users are fewer than total users because some users may not have enough interactions for splitting.
+
+### Performance Metrics
+
+All metrics are computed at the specified K value (default: 10):
+
+#### NDCG@K (Normalized Discounted Cumulative Gain)
+- **Range**: 0.0 to 1.0
+- **Meaning**: Rewards relevant items ranked higher in the list
+- **Good**: > 0.3 for cold-start scenarios
+- **Excellent**: > 0.5
+
+#### Precision@K
+- **Range**: 0.0 to 1.0
+- **Meaning**: Fraction of top-K items that are relevant
+- **Example**: 0.05 = 5% of recommended items are relevant
+
+#### Recall@K
+- **Range**: 0.0 to 1.0
+- **Meaning**: Fraction of relevant items found in top-K
+- **Example**: 0.12 = Found 12% of all relevant items
+
+### Embedding Dimensions
+
+The model name includes dimensions: `text-embedding-3-small (512)`
+- Extracted automatically from embeddings
+- Helps track different dimension configurations
+- Larger dimensions may capture more nuance but are slower
+
+## How It Works
+
+### Recommendation Algorithm
+
+For each user:
+1. **Get training history**: User's feedback items with embeddings
+2. **Get test candidates**: Positive items + 99 sampled negatives
+3. **Score candidates**: Average Euclidean distance to all history embeddings
+4. **Rank by score**: Closest items ranked highest
+5. **Evaluate top-K**: Compute metrics against true positives
+
+### Why Euclidean Distance?
+
+The benchmark uses negative Euclidean distance as similarity score:
+- Lower distance = higher similarity = higher rank
+- Simple and interpretable
+- Works well for normalized embeddings
+
+For production, you might use cosine similarity or learned ranking models.
+
+## Performance Considerations
+
+### Pre-computed Embeddings
+- **Fast**: Evaluation completes in seconds to minutes
+- **Best for**: Testing existing embeddings
+
+### API-generated Embeddings
+- **Slow**: Must call API for every item (shows progress bar)
+- **Parallel**: Uses `--jobs` parallel workers
+- **Rate limits**: May need to reduce `--jobs` to avoid API throttling
+- **Best for**: Testing different embedding models
+
+### Memory Usage
+
+All embeddings are kept in memory:
+- 5,000 items × 512 dimensions × 4 bytes = ~10 MB
+- 100,000 items × 1536 dimensions × 4 bytes = ~600 MB
+
+For very large datasets (millions of items), consider sampling.
+
+## Troubleshooting
+
+### "One of embedding-column or text-column is required"
+
+You must specify exactly one:
+- Use `--embedding-column` for pre-computed embeddings
+- Use `--text-column` to generate embeddings from text
+
+### "Failed to compile expression"
+
+Check your expression syntax:
+- Use proper Go syntax
+- Access labels with `item.Labels["key"]`
+- Ensure types match (embedding must be []float32, text must be string)
+
+### "Inconsistent embedding dimensions"
+
+All embeddings must have the same dimensionality. If using pre-computed embeddings, verify they're consistent.
+
+### "Failed to create embeddings"
+
+When using `--text-column`:
+- Verify OpenAI API key in config
+- Check `base_url` if using a custom endpoint
+- Ensure the embedding model name is correct
+- Some items may have missing text (these are skipped)
+
+### Low Metric Scores
+
+- **Few-shot scenarios are hard**: NDCG@10 of 0.2-0.3 can be reasonable
+- Try increasing `--shots` to use more training data
+- Check if embeddings capture relevant item features
+- Verify positive feedback types are correct
+- Consider domain-specific embedding models

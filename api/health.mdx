@@ -1,0 +1,370 @@
+---
+title: 'Health Check'
+description: 'Monitor Gorse server health and readiness'
+---
+
+## Overview
+
+Gorse provides two health check endpoints for monitoring server status. These endpoints are useful for:
+
+- Kubernetes liveness and readiness probes
+- Load balancer health checks
+- Monitoring and alerting systems
+- Service discovery
+
+<Note>
+Health endpoints do **not** require API key authentication.
+</Note>
+
+## Liveness Probe
+
+Check if the server is alive and running.
+
+<CodeGroup>
+
+```bash cURL
+curl http://localhost:8087/api/health/live
+```
+
+```python Python
+import requests
+
+response = requests.get("http://localhost:8087/api/health/live")
+status = response.json()
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+GET /api/health/live
+```
+
+### Response (200 OK)
+
+```json
+{
+  "Ready": true,
+  "DataStoreError": null,
+  "CacheStoreError": null,
+  "DataStoreConnected": true,
+  "CacheStoreConnected": true
+}
+```
+
+<ResponseField name="Ready" type="boolean">
+  Whether the server is ready to handle requests
+</ResponseField>
+
+<ResponseField name="DataStoreError" type="error | null">
+  Error message if data store connection failed, null otherwise
+</ResponseField>
+
+<ResponseField name="CacheStoreError" type="error | null">
+  Error message if cache store connection failed, null otherwise
+</ResponseField>
+
+<ResponseField name="DataStoreConnected" type="boolean">
+  Whether the data store (MySQL/PostgreSQL/MongoDB) is connected
+</ResponseField>
+
+<ResponseField name="CacheStoreConnected" type="boolean">
+  Whether the cache store (Redis/MongoDB) is connected
+</ResponseField>
+
+### Behavior
+
+- Returns `200 OK` as long as the server is running
+- Includes connection status for data and cache stores
+- Use this for **liveness probes** - to detect if the server needs to be restarted
+
+## Readiness Probe
+
+Check if the server is ready to handle requests.
+
+```bash
+curl http://localhost:8087/api/health/ready
+```
+
+### Endpoint
+
+```
+GET /api/health/ready
+```
+
+### Response (200 OK)
+
+Same structure as liveness probe:
+
+```json
+{
+  "Ready": true,
+  "DataStoreError": null,
+  "CacheStoreError": null,
+  "DataStoreConnected": true,
+  "CacheStoreConnected": true
+}
+```
+
+### Response (503 Service Unavailable)
+
+When the server is not ready:
+
+```json
+{
+  "Ready": false,
+  "DataStoreError": "connection refused",
+  "CacheStoreError": null,
+  "DataStoreConnected": false,
+  "CacheStoreConnected": true
+}
+```
+
+### Behavior
+
+- Returns `200 OK` if both data store and cache store are connected and ready
+- Returns `503 Service Unavailable` if either store is not connected
+- Use this for **readiness probes** - to detect if the server can handle traffic
+
+## Kubernetes Configuration
+
+### Liveness Probe
+
+Detects if the server needs to be restarted:
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /api/health/live
+    port: 8087
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+```
+
+### Readiness Probe
+
+Detects if the server can handle traffic:
+
+```yaml
+readinessProbe:
+  httpGet:
+    path: /api/health/ready
+    port: 8087
+  initialDelaySeconds: 10
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+```
+
+### Complete Deployment Example
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gorse-server
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: gorse-server
+  template:
+    metadata:
+      labels:
+        app: gorse-server
+    spec:
+      containers:
+      - name: gorse-server
+        image: zhenghaoz/gorse-server:latest
+        ports:
+        - containerPort: 8087
+        livenessProbe:
+          httpGet:
+            path: /api/health/live
+            port: 8087
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/health/ready
+            port: 8087
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+```
+
+## Docker Compose Health Check
+
+```yaml
+version: '3'
+services:
+  gorse-server:
+    image: zhenghaoz/gorse-server:latest
+    ports:
+      - "8087:8087"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8087/api/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+```
+
+## Load Balancer Health Check
+
+### NGINX
+
+```nginx
+upstream gorse_backend {
+    server gorse-1:8087 max_fails=3 fail_timeout=30s;
+    server gorse-2:8087 max_fails=3 fail_timeout=30s;
+    server gorse-3:8087 max_fails=3 fail_timeout=30s;
+}
+
+server {
+    listen 80;
+    
+    location /api/ {
+        proxy_pass http://gorse_backend;
+        
+        # Use readiness endpoint for health checks
+        proxy_next_upstream error timeout http_503;
+    }
+}
+```
+
+### HAProxy
+
+```haproxy
+backend gorse_servers
+    balance roundrobin
+    option httpchk GET /api/health/ready
+    http-check expect status 200
+    
+    server gorse1 gorse-1:8087 check inter 5s fall 3 rise 2
+    server gorse2 gorse-2:8087 check inter 5s fall 3 rise 2
+    server gorse3 gorse-3:8087 check inter 5s fall 3 rise 2
+```
+
+## Monitoring with Prometheus
+
+Create a custom exporter to expose health status:
+
+```python
+import requests
+from prometheus_client import Gauge, start_http_server
+import time
+
+# Metrics
+gorse_health = Gauge('gorse_health', 'Gorse server health status')
+gorse_datastore = Gauge('gorse_datastore_connected', 'Data store connection status')
+gorse_cachestore = Gauge('gorse_cachestore_connected', 'Cache store connection status')
+
+def check_health():
+    try:
+        response = requests.get('http://localhost:8087/api/health/ready', timeout=5)
+        data = response.json()
+        
+        gorse_health.set(1 if data['Ready'] else 0)
+        gorse_datastore.set(1 if data['DataStoreConnected'] else 0)
+        gorse_cachestore.set(1 if data['CacheStoreConnected'] else 0)
+    except Exception as e:
+        print(f"Health check failed: {e}")
+        gorse_health.set(0)
+        gorse_datastore.set(0)
+        gorse_cachestore.set(0)
+
+if __name__ == '__main__':
+    start_http_server(9090)
+    while True:
+        check_health()
+        time.sleep(15)
+```
+
+## Health Check Best Practices
+
+### Use Both Probes
+
+- **Liveness**: Detects if the server is hung or deadlocked
+- **Readiness**: Detects if the server can handle requests
+
+### Timing Recommendations
+
+- **Initial Delay**: Allow time for server startup (30-60 seconds)
+- **Period**: Check every 10-15 seconds for liveness, 5-10 seconds for readiness
+- **Timeout**: 3-5 seconds is usually sufficient
+- **Failure Threshold**: 3 consecutive failures before marking as unhealthy
+
+### Debugging Health Issues
+
+If health checks are failing:
+
+1. **Check logs**: Look for database connection errors
+2. **Verify network**: Ensure services can reach data/cache stores
+3. **Check credentials**: Verify database and Redis credentials
+4. **Test manually**: Use curl to test the health endpoints
+5. **Check resources**: Ensure adequate CPU/memory
+
+```bash
+# Test health endpoint
+curl -v http://localhost:8087/api/health/ready
+
+# Check Gorse logs
+docker logs gorse-server
+
+# Test database connection
+mysql -h db-host -u user -p database
+
+# Test Redis connection
+redis-cli -h redis-host ping
+```
+
+## Common Error States
+
+### Data Store Disconnected
+
+```json
+{
+  "Ready": false,
+  "DataStoreError": "dial tcp: lookup mysql on 127.0.0.11:53: no such host",
+  "CacheStoreError": null,
+  "DataStoreConnected": false,
+  "CacheStoreConnected": true
+}
+```
+
+**Solution**: Check database hostname, credentials, and network connectivity.
+
+### Cache Store Disconnected
+
+```json
+{
+  "Ready": false,
+  "DataStoreError": null,
+  "CacheStoreError": "dial tcp: connection refused",
+  "DataStoreConnected": true,
+  "CacheStoreConnected": false
+}
+```
+
+**Solution**: Check Redis hostname, credentials, and network connectivity.
+
+### Both Disconnected
+
+```json
+{
+  "Ready": false,
+  "DataStoreError": "connection refused",
+  "CacheStoreError": "connection refused",
+  "DataStoreConnected": false,
+  "CacheStoreConnected": false
+}
+```
+
+**Solution**: Check if the server has network access and correct configuration.

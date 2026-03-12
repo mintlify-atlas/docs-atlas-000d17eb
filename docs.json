@@ -1,122 +1,130 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "Gorse",
+  "theme": "aspen",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#62a9b6",
+    "light": "#ef7d76",
+    "dark": "#151315"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/8700f584-2b37-4f18-940f-79804ae7885c.png",
+  "logo": {
+    "light": "https://media.brand.dev/8700f584-2b37-4f18-940f-79804ae7885c.png",
+    "dark": "https://media.brand.dev/8700f584-2b37-4f18-940f-79804ae7885c.png"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/gorse-io/gorse"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/gorse-io/gorse",
+      "discord": "https://discord.gg/x6gAtNNkAE",
+      "twitter": "https://twitter.com/gorse_io"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "architecture"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Deployment",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "deployment/all-in-one",
+              "deployment/distributed",
+              "deployment/docker",
+              "deployment/configuration"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "concepts/data-model",
+              "concepts/recommenders",
+              "concepts/rankers",
+              "concepts/collaborative-filtering",
+              "concepts/multimodal-content"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Operations",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "operations/monitoring",
+              "operations/dashboard",
+              "operations/storage-backends",
+              "operations/security"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/llm-rankers",
+              "advanced/embedding-models",
+              "advanced/external-recommenders",
+              "advanced/optimization"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Overview",
             "pages": [
-              "api-reference/introduction"
+              "api/overview",
+              "api/authentication"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Resources",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "api/users",
+              "api/items",
+              "api/feedback"
+            ]
+          },
+          {
+            "group": "Recommendations",
+            "pages": [
+              "api/recommendations",
+              "api/item-neighbors",
+              "api/user-neighbors"
+            ]
+          },
+          {
+            "group": "System",
+            "pages": [
+              "api/health",
+              "api/measurements"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI Tools",
+        "groups": [
+          {
+            "group": "Command Line",
+            "pages": [
+              "cli/overview",
+              "cli/bench-llm",
+              "cli/bench-embedding"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

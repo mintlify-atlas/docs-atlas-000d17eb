@@ -1,0 +1,123 @@
+---
+title: 'API Overview'
+description: 'Overview of the Gorse RESTful API'
+---
+
+## Introduction
+
+Gorse provides a comprehensive RESTful API for managing users, items, feedback, and retrieving recommendations. The API is designed to be simple and intuitive, following REST conventions.
+
+## Base URL
+
+The API is available at:
+
+```
+http://<server-host>:<server-port>/api/
+```
+
+For example, if your Gorse server is running on `localhost:8087`:
+
+```
+http://localhost:8087/api/
+```
+
+## API Endpoints
+
+The Gorse API is organized around the following resources:
+
+- **Users**: Manage user profiles and metadata
+- **Items**: Manage item catalog and metadata
+- **Feedback**: Insert and retrieve user-item interactions
+- **Recommendations**: Get personalized and non-personalized recommendations
+- **Item Neighbors**: Find similar items
+- **User Neighbors**: Find similar users
+- **Health**: Check server health status
+
+## Request Format
+
+All requests must be made over HTTP with JSON payloads for POST/PUT/PATCH requests.
+
+### Content Type
+
+```
+Content-Type: application/json
+```
+
+## Response Format
+
+All API responses are returned in JSON format with appropriate HTTP status codes.
+
+### Success Responses
+
+- `200 OK`: Request successful
+- `201 Created`: Resource created successfully
+
+### Error Responses
+
+- `400 Bad Request`: Invalid request parameters
+- `401 Unauthorized`: Missing or invalid API key
+- `404 Not Found`: Resource not found
+- `500 Internal Server Error`: Server error
+- `503 Service Unavailable`: Service temporarily unavailable
+
+### Common Response Fields
+
+#### Success Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+<ResponseField name="RowAffected" type="integer">
+  Number of rows affected by the operation
+</ResponseField>
+
+## CORS Support
+
+The API supports Cross-Origin Resource Sharing (CORS) and can be configured with:
+
+- **Allowed Domains**: Configure via `http_cors_domains` in config
+- **Allowed Methods**: Configure via `http_cors_methods` in config
+- **Allowed Headers**: `Content-Type`, `Accept`, `X-API-Key`
+
+## API Documentation
+
+Interactive API documentation is available at:
+
+```
+http://<server-host>:<server-port>/apidocs/
+```
+
+The OpenAPI specification is available at:
+
+```
+http://<server-host>:<server-port>/apidocs.json
+```
+
+## Rate Limiting
+
+There are no built-in rate limits in Gorse. It's recommended to implement rate limiting at the reverse proxy or load balancer level.
+
+## Pagination
+
+Many list endpoints support cursor-based pagination:
+
+- Use the `n` parameter to specify the number of results per page
+- Use the `cursor` parameter from the response to fetch the next page
+- The response includes a `Cursor` field with the value for the next page
+
+### Example Pagination Flow
+
+```bash
+# First page
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/users?n=10"
+
+# Response includes: {"Cursor": "next_cursor_value", "Users": [...]}
+
+# Next page
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/users?n=10&cursor=next_cursor_value"
+```

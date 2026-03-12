@@ -1,0 +1,351 @@
+---
+title: 'System Measurements'
+description: 'Retrieve system metrics and performance statistics'
+---
+
+## Overview
+
+Gorse tracks various system measurements and metrics that provide insights into:
+
+- Recommendation system performance
+- Model accuracy metrics
+- User and item statistics
+- System health indicators
+
+## Available Metrics
+
+Gorse stores the following measurements in the cache:
+
+### User and Item Statistics
+
+- **num_users**: Total number of users in the system
+- **num_items**: Total number of items in the system
+- **num_feedback**: Total number of feedback records
+- **num_pos_feedbacks**: Count of positive feedback
+- **num_neg_feedbacks**: Count of negative feedback
+- **num_user_labels**: Number of user labels
+- **num_item_labels**: Number of item labels
+
+### Model Performance Metrics
+
+- **cf_ndcg**: Collaborative filtering NDCG (Normalized Discounted Cumulative Gain)
+- **cf_precision**: Collaborative filtering precision
+- **cf_recall**: Collaborative filtering recall
+- **ctr_precision**: Click-through rate prediction precision
+- **ctr_recall**: Click-through rate prediction recall
+- **ctr_auc**: Click-through rate AUC (Area Under Curve)
+- **positive_feedback_ratio**: Ratio of positive feedback to total feedback
+
+### System Timestamps
+
+- **last_fit_matching_model_time**: When the matching model was last trained
+- **last_fit_ranking_model_time**: When the ranking model was last trained
+- **last_update_latest_items_time**: When latest items were last updated
+- **last_update_popular_items_time**: When popular items were last updated
+
+## Accessing Measurements
+
+Measurements are stored in the cache database and can be accessed programmatically.
+
+### Using Redis CLI
+
+If using Redis as the cache store:
+
+```bash
+# Connect to Redis
+redis-cli -h localhost -p 6379
+
+# Get number of users
+GET num_users
+
+# Get collaborative filtering NDCG
+GET cf_ndcg
+
+# Get last model training time
+GET last_fit_ranking_model_time
+```
+
+### Using Python Client
+
+```python
+import redis
+
+# Connect to cache
+cache = redis.Redis(host='localhost', port=6379, decode_responses=True)
+
+# Get measurements
+num_users = cache.get('num_users')
+num_items = cache.get('num_items')
+num_feedback = cache.get('num_feedback')
+
+cf_ndcg = cache.get('cf_ndcg')
+cf_precision = cache.get('cf_precision')
+cf_recall = cache.get('cf_recall')
+
+print(f"Users: {num_users}")
+print(f"Items: {num_items}")
+print(f"Feedback: {num_feedback}")
+print(f"CF NDCG: {cf_ndcg}")
+print(f"CF Precision: {cf_precision}")
+print(f"CF Recall: {cf_recall}")
+```
+
+### Using Go
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "github.com/go-redis/redis/v8"
+)
+
+func main() {
+    ctx := context.Background()
+    
+    // Connect to cache
+    client := redis.NewClient(&redis.Options{
+        Addr: "localhost:6379",
+    })
+    
+    // Get measurements
+    numUsers, _ := client.Get(ctx, "num_users").Result()
+    numItems, _ := client.Get(ctx, "num_items").Result()
+    cfNDCG, _ := client.Get(ctx, "cf_ndcg").Result()
+    
+    fmt.Printf("Users: %s\n", numUsers)
+    fmt.Printf("Items: %s\n", numItems)
+    fmt.Printf("CF NDCG: %s\n", cfNDCG)
+}
+```
+
+## Building a Metrics Dashboard
+
+### Example: Real-time Dashboard
+
+```python
+import redis
+import time
+from datetime import datetime
+
+def get_system_metrics():
+    cache = redis.Redis(host='localhost', port=6379, decode_responses=True)
+    
+    return {
+        'timestamp': datetime.now().isoformat(),
+        'users': int(cache.get('num_users') or 0),
+        'items': int(cache.get('num_items') or 0),
+        'feedback': int(cache.get('num_feedback') or 0),
+        'positive_feedback': int(cache.get('num_pos_feedbacks') or 0),
+        'negative_feedback': int(cache.get('num_neg_feedbacks') or 0),
+        'cf_ndcg': float(cache.get('cf_ndcg') or 0),
+        'cf_precision': float(cache.get('cf_precision') or 0),
+        'cf_recall': float(cache.get('cf_recall') or 0),
+        'positive_ratio': float(cache.get('positive_feedback_ratio') or 0)
+    }
+
+while True:
+    metrics = get_system_metrics()
+    print(f"\n{'='*60}")
+    print(f"Gorse System Metrics - {metrics['timestamp']}")
+    print(f"{'='*60}")
+    print(f"Users: {metrics['users']:,}")
+    print(f"Items: {metrics['items']:,}")
+    print(f"Total Feedback: {metrics['feedback']:,}")
+    print(f"  Positive: {metrics['positive_feedback']:,}")
+    print(f"  Negative: {metrics['negative_feedback']:,}")
+    print(f"  Positive Ratio: {metrics['positive_ratio']:.2%}")
+    print(f"\nModel Performance:")
+    print(f"  CF NDCG: {metrics['cf_ndcg']:.4f}")
+    print(f"  CF Precision: {metrics['cf_precision']:.4f}")
+    print(f"  CF Recall: {metrics['cf_recall']:.4f}")
+    
+    time.sleep(10)
+```
+
+## Prometheus Integration
+
+Export Gorse metrics to Prometheus:
+
+```python
+from prometheus_client import Gauge, start_http_server
+import redis
+import time
+
+# Define metrics
+gorse_users = Gauge('gorse_users_total', 'Total number of users')
+gorse_items = Gauge('gorse_items_total', 'Total number of items')
+gorse_feedback = Gauge('gorse_feedback_total', 'Total number of feedback')
+gorse_cf_ndcg = Gauge('gorse_cf_ndcg', 'Collaborative filtering NDCG')
+gorse_cf_precision = Gauge('gorse_cf_precision', 'Collaborative filtering precision')
+gorse_cf_recall = Gauge('gorse_cf_recall', 'Collaborative filtering recall')
+
+def collect_metrics():
+    cache = redis.Redis(host='localhost', port=6379, decode_responses=True)
+    
+    try:
+        gorse_users.set(int(cache.get('num_users') or 0))
+        gorse_items.set(int(cache.get('num_items') or 0))
+        gorse_feedback.set(int(cache.get('num_feedback') or 0))
+        gorse_cf_ndcg.set(float(cache.get('cf_ndcg') or 0))
+        gorse_cf_precision.set(float(cache.get('cf_precision') or 0))
+        gorse_cf_recall.set(float(cache.get('cf_recall') or 0))
+    except Exception as e:
+        print(f"Error collecting metrics: {e}")
+
+if __name__ == '__main__':
+    # Start Prometheus exporter on port 9091
+    start_http_server(9091)
+    
+    # Collect metrics every 30 seconds
+    while True:
+        collect_metrics()
+        time.sleep(30)
+```
+
+### Prometheus Configuration
+
+```yaml
+scrape_configs:
+  - job_name: 'gorse'
+    static_configs:
+      - targets: ['localhost:9091']
+    scrape_interval: 30s
+```
+
+### Grafana Dashboard
+
+Create Grafana dashboard queries:
+
+```promql
+# Total users
+gorse_users_total
+
+# Total items
+gorse_items_total
+
+# Feedback rate (per second)
+rate(gorse_feedback_total[5m])
+
+# Model performance over time
+gorse_cf_ndcg
+gorse_cf_precision
+gorse_cf_recall
+```
+
+## Built-in Metrics Endpoint
+
+Gorse exposes Prometheus metrics at:
+
+```
+GET /metrics
+```
+
+### Example
+
+```bash
+curl http://localhost:8087/metrics
+```
+
+### Response
+
+```
+# HELP gorse_rest_api_request_seconds Duration of REST API requests in seconds
+# TYPE gorse_rest_api_request_seconds histogram
+gorse_rest_api_request_seconds_bucket{le="0.005",method="GET /api/recommend/{user-id}"} 1234
+gorse_rest_api_request_seconds_bucket{le="0.01",method="GET /api/recommend/{user-id}"} 2345
+...
+```
+
+## Metric Descriptions
+
+### NDCG (Normalized Discounted Cumulative Gain)
+
+Measures the quality of ranking in recommendations:
+- Range: 0 to 1 (higher is better)
+- Good: > 0.3
+- Excellent: > 0.5
+
+### Precision
+
+Measures the proportion of relevant items in recommendations:
+- Range: 0 to 1 (higher is better)
+- Good: > 0.1
+- Excellent: > 0.2
+
+### Recall
+
+Measures the proportion of relevant items that were recommended:
+- Range: 0 to 1 (higher is better)
+- Good: > 0.05
+- Excellent: > 0.15
+
+### AUC (Area Under Curve)
+
+Measures binary classification performance:
+- Range: 0 to 1 (higher is better)
+- Random: 0.5
+- Good: > 0.7
+- Excellent: > 0.85
+
+## Time Series Data
+
+Gorse also stores time series data for tracking metrics over time. Use the cache client to query time series:
+
+```python
+import redis
+from datetime import datetime, timedelta
+
+def get_metric_history(metric_name, days=7):
+    cache = redis.Redis(host='localhost', port=6379, decode_responses=True)
+    end_time = datetime.now()
+    start_time = end_time - timedelta(days=days)
+    
+    # Query time series data
+    # Implementation depends on cache backend
+    pass
+```
+
+## Monitoring Recommendations
+
+### Key Metrics to Track
+
+1. **System Health**
+   - Number of users (growing?)
+   - Number of items (growing?)
+   - Feedback rate (active users?)
+
+2. **Model Performance**
+   - CF NDCG (accuracy of recommendations)
+   - CF Precision/Recall (quality metrics)
+   - Last training time (models up to date?)
+
+3. **Feedback Quality**
+   - Positive feedback ratio
+   - Total vs valid feedback
+
+### Alert Thresholds
+
+```yaml
+alerts:
+  - name: LowNDCG
+    condition: cf_ndcg < 0.2
+    severity: warning
+    
+  - name: StaleModel
+    condition: time_since_last_training > 24h
+    severity: warning
+    
+  - name: LowFeedbackRate
+    condition: feedback_per_hour < 100
+    severity: info
+```
+
+## Best Practices
+
+1. **Regular Monitoring**: Check metrics daily
+2. **Set Baselines**: Establish normal ranges for your system
+3. **Track Trends**: Monitor changes over time, not just absolute values
+4. **Alert on Anomalies**: Set up alerts for unusual metric values
+5. **Correlate Metrics**: Look at multiple metrics together for insights

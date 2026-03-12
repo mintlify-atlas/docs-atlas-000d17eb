@@ -1,0 +1,664 @@
+---
+title: Security
+description: API keys, SSL/TLS, authentication, and security best practices
+---
+
+Secure your Gorse deployment with authentication, encryption, and access controls.
+
+## API Keys
+
+Gorse supports two types of API keys for different security levels.
+
+### Server API Key
+
+Protects the recommendation server API endpoints.
+
+```toml config.toml
+[server]
+api_key = "your_server_api_key_here"
+```
+
+Or via environment variable:
+
+```bash
+export GORSE_SERVER_API_KEY="your_server_api_key_here"
+```
+
+All client API requests must include the key:
+
+```bash
+curl -H "X-API-Key: your_server_api_key_here" \
+  http://localhost:8087/api/recommend/user123?n=10
+```
+
+```python
+import requests
+
+headers = {"X-API-Key": "your_server_api_key_here"}
+response = requests.get(
+    "http://localhost:8087/api/recommend/user123",
+    headers=headers,
+    params={"n": 10}
+)
+```
+
+### Admin API Key
+
+Protects the master node dashboard and administrative endpoints.
+
+```toml config.toml
+[master]
+admin_api_key = "your_admin_api_key_here"
+```
+
+Or via environment variable:
+
+```bash
+export GORSE_ADMIN_API_KEY="your_admin_api_key_here"
+```
+
+Include in dashboard API requests:
+
+```bash
+curl -H "X-API-Key: your_admin_api_key_here" \
+  http://localhost:8088/api/dashboard/stats
+```
+
+### API Key Best Practices
+
+<Steps>
+  <Step title="Generate Strong Keys">
+    Use cryptographically secure random strings:
+    
+    ```bash
+    # Generate a 32-byte random key
+    openssl rand -base64 32
+    
+    # Or using Python
+    python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+    ```
+  </Step>
+  
+  <Step title="Rotate Keys Regularly">
+    Change API keys periodically (e.g., every 90 days) and after any suspected compromise.
+  </Step>
+  
+  <Step title="Use Different Keys">
+    Never reuse the same key for server and admin access:
+    
+    ```toml
+    [server]
+    api_key = "server_key_abc123..."
+    
+    [master]
+    admin_api_key = "admin_key_xyz789..."
+    ```
+  </Step>
+  
+  <Step title="Store Keys Securely">
+    - Use environment variables instead of config files
+    - Use secret management systems (Vault, AWS Secrets Manager)
+    - Never commit keys to version control
+    - Use `.gitignore` for config files with secrets
+  </Step>
+</Steps>
+
+## SSL/TLS Encryption
+
+### Master Node SSL
+
+Enable TLS for the master node (dashboard and admin API):
+
+```toml config.toml
+[master]
+port = 8086
+host = "0.0.0.0"
+http_port = 8088
+http_host = "0.0.0.0"
+
+# Enable SSL
+ssl_mode = true
+ssl_cert = "/etc/gorse/ssl/cert.pem"
+ssl_key = "/etc/gorse/ssl/key.pem"
+ssl_ca = "/etc/gorse/ssl/ca.pem"  # Optional, for mutual TLS
+```
+
+Environment variables:
+
+```bash
+export GORSE_MASTER_SSL_MODE=true
+export GORSE_MASTER_SSL_CERT="/etc/gorse/ssl/cert.pem"
+export GORSE_MASTER_SSL_KEY="/etc/gorse/ssl/key.pem"
+export GORSE_MASTER_SSL_CA="/etc/gorse/ssl/ca.pem"
+```
+
+(`config/config.go:130-133`)
+
+Access the dashboard over HTTPS:
+
+```bash
+https://localhost:8088/
+```
+
+### Generating Self-Signed Certificates
+
+For development and testing:
+
+```bash
+# Generate private key
+openssl genrsa -out key.pem 2048
+
+# Generate certificate signing request
+openssl req -new -key key.pem -out csr.pem
+
+# Generate self-signed certificate (valid for 365 days)
+openssl x509 -req -days 365 -in csr.pem -signkey key.pem -out cert.pem
+```
+
+<Warning>
+Self-signed certificates should only be used for development. Use certificates from a trusted CA in production.
+</Warning>
+
+### Using Let's Encrypt
+
+For production deployments:
+
+```bash
+# Install certbot
+sudo apt-get install certbot
+
+# Obtain certificate
+sudo certbot certonly --standalone -d gorse.example.com
+
+# Certificates will be in:
+# /etc/letsencrypt/live/gorse.example.com/fullchain.pem
+# /etc/letsencrypt/live/gorse.example.com/privkey.pem
+```
+
+Configure Gorse:
+
+```toml config.toml
+[master]
+ssl_mode = true
+ssl_cert = "/etc/letsencrypt/live/gorse.example.com/fullchain.pem"
+ssl_key = "/etc/letsencrypt/live/gorse.example.com/privkey.pem"
+```
+
+### Reverse Proxy SSL Termination
+
+Alternatively, terminate SSL at a reverse proxy:
+
+<Tabs>
+  <Tab title="Nginx">
+    ```nginx
+    server {
+        listen 443 ssl http2;
+        server_name gorse.example.com;
+        
+        ssl_certificate /etc/letsencrypt/live/gorse.example.com/fullchain.pem;
+        ssl_certificate_key /etc/letsencrypt/live/gorse.example.com/privkey.pem;
+        
+        # Modern SSL configuration
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256';
+        ssl_prefer_server_ciphers off;
+        
+        location / {
+            proxy_pass http://localhost:8088;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+    }
+    ```
+  </Tab>
+  
+  <Tab title="Apache">
+    ```apache
+    <VirtualHost *:443>
+        ServerName gorse.example.com
+        
+        SSLEngine on
+        SSLCertificateFile /etc/letsencrypt/live/gorse.example.com/fullchain.pem
+        SSLCertificateKeyFile /etc/letsencrypt/live/gorse.example.com/privkey.pem
+        
+        SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+        SSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
+        
+        ProxyPreserveHost On
+        ProxyPass / http://localhost:8088/
+        ProxyPassReverse / http://localhost:8088/
+    </VirtualHost>
+    ```
+  </Tab>
+</Tabs>
+
+## Dashboard Authentication
+
+Gorse supports multiple authentication methods for dashboard access.
+
+### Basic Authentication
+
+Simple username/password authentication:
+
+```toml config.toml
+[master]
+dashboard_user_name = "admin"
+dashboard_password = "your_secure_password"
+```
+
+Environment variables:
+
+```bash
+export GORSE_DASHBOARD_USER_NAME="admin"
+export GORSE_DASHBOARD_PASSWORD="your_secure_password"
+```
+
+(`config/config.go:140-141`)
+
+Users will be prompted for credentials when accessing the dashboard.
+
+### OAuth 2.0 / OIDC
+
+Integrate with enterprise identity providers:
+
+```toml config.toml
+[oidc]
+enable = true
+issuer = "https://your-domain.auth0.com/"
+client_id = "your_client_id"
+client_secret = "your_client_secret"
+redirect_url = "https://gorse.example.com/callback/oauth2"
+```
+
+Environment variables:
+
+```bash
+export GORSE_OIDC_ENABLE=true
+export GORSE_OIDC_ISSUER="https://your-domain.auth0.com/"
+export GORSE_OIDC_CLIENT_ID="your_client_id"
+export GORSE_OIDC_CLIENT_SECRET="your_client_secret"
+export GORSE_OIDC_REDIRECT_URL="https://gorse.example.com/callback/oauth2"
+```
+
+(`config/config.go:389-395`)
+
+<Note>
+The `redirect_url` must end with `/callback/oauth2`. This is validated by Gorse.
+</Note>
+
+### OIDC Provider Setup
+
+<Tabs>
+  <Tab title="Auth0">
+    1. Create an application in Auth0 dashboard
+    2. Select "Regular Web Application"
+    3. Configure settings:
+       - **Allowed Callback URLs**: `https://gorse.example.com/callback/oauth2`
+       - **Allowed Logout URLs**: `https://gorse.example.com/logout`
+    4. Copy Client ID and Client Secret
+    5. Use domain as issuer: `https://your-domain.auth0.com/`
+  </Tab>
+  
+  <Tab title="Okta">
+    1. Create an OIDC Web App in Okta
+    2. Configure settings:
+       - **Sign-in redirect URIs**: `https://gorse.example.com/callback/oauth2`
+       - **Sign-out redirect URIs**: `https://gorse.example.com/logout`
+    3. Copy Client ID and Client Secret
+    4. Use Okta domain as issuer: `https://your-domain.okta.com`
+  </Tab>
+  
+  <Tab title="Keycloak">
+    1. Create a client in your Keycloak realm
+    2. Set **Access Type**: `confidential`
+    3. Add redirect URI: `https://gorse.example.com/callback/oauth2`
+    4. Copy client ID from client settings
+    5. Copy client secret from "Credentials" tab
+    6. Issuer format: `https://keycloak.example.com/realms/{realm-name}`
+  </Tab>
+</Tabs>
+
+### Redacted Mode
+
+Hide sensitive configuration values in the dashboard:
+
+```toml config.toml
+[master]
+dashboard_redacted = true
+```
+
+When enabled, API keys, passwords, and database connection strings are masked in the dashboard (`config/config.go:142`).
+
+## Database Security
+
+### MySQL Security
+
+```toml config.toml
+[database]
+# Use TLS
+data_store = "mysql://user:pass@tcp(host:3306)/gorse?tls=true"
+
+# Limit privileges
+# Create user with minimal permissions:
+# GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, ALTER ON gorse.* TO 'gorse'@'%';
+```
+
+### PostgreSQL Security
+
+```toml config.toml
+[database]
+# Require SSL
+data_store = "postgres://user:pass@host:5432/gorse?sslmode=require"
+
+# With client certificates
+data_store = "postgres://user@host:5432/gorse?sslmode=verify-full&sslcert=/path/to/client.crt&sslkey=/path/to/client.key&sslrootcert=/path/to/ca.crt"
+```
+
+### MongoDB Security
+
+```toml config.toml
+[database]
+# Enable TLS
+data_store = "mongodb://user:pass@host:27017/gorse?tls=true&tlsCAFile=/path/to/ca.pem"
+
+# Use X.509 authentication
+data_store = "mongodb://host:27017/gorse?authMechanism=MONGODB-X509&tls=true&tlsCertificateKeyFile=/path/to/client.pem"
+```
+
+### Redis Security
+
+```toml config.toml
+[database]
+# Use TLS
+cache_store = "rediss://:password@host:6380/0"
+
+# Configure Redis server (redis.conf):
+# requirepass your_strong_password
+# rename-command FLUSHDB ""
+# rename-command FLUSHALL ""
+# rename-command CONFIG ""
+```
+
+## Network Security
+
+### Firewall Configuration
+
+Restrict access to Gorse ports:
+
+```bash
+# Allow only from application servers
+sudo ufw allow from 10.0.1.0/24 to any port 8087 proto tcp  # Server API
+
+# Allow only from admin networks
+sudo ufw allow from 10.0.0.0/24 to any port 8088 proto tcp  # Dashboard
+
+# Block all other access
+sudo ufw default deny incoming
+sudo ufw enable
+```
+
+### VPC/Security Groups
+
+For cloud deployments:
+
+- Place Gorse in a private subnet
+- Use security groups to restrict access:
+  - Server (8087): Only from application tier
+  - Master (8088): Only from bastion/VPN
+  - Database: Only from Gorse nodes
+- Use VPC peering or PrivateLink for database connections
+
+### Docker Network Isolation
+
+```yaml docker-compose.yml
+version: '3'
+services:
+  gorse-master:
+    networks:
+      - gorse-internal
+      - public
+  
+  gorse-server:
+    networks:
+      - gorse-internal
+      - public
+  
+  redis:
+    networks:
+      - gorse-internal  # Not exposed to public
+  
+  mysql:
+    networks:
+      - gorse-internal  # Not exposed to public
+
+networks:
+  gorse-internal:
+    internal: true
+  public:
+```
+
+## CORS Configuration
+
+Control cross-origin requests:
+
+```toml config.toml
+[master]
+# Restrict to specific domains
+http_cors_domains = [
+    "https://app.example.com",
+    "https://admin.example.com"
+]
+
+# Limit HTTP methods
+http_cors_methods = ["GET", "POST"]
+```
+
+Defaults allow all origins (`.*`) and methods (`GET, POST, PUT, DELETE, PATCH`) (`config/config.go:465-466`).
+
+## Security Headers
+
+When using a reverse proxy, add security headers:
+
+```nginx
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-XSS-Protection "1; mode=block" always;
+add_header Referrer-Policy "no-referrer-when-downgrade" always;
+add_header Content-Security-Policy "default-src 'self' https:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'" always;
+```
+
+## Rate Limiting
+
+Implement rate limiting at the reverse proxy level:
+
+```nginx
+http {
+    limit_req_zone $binary_remote_addr zone=gorse_limit:10m rate=10r/s;
+    
+    server {
+        location /api/ {
+            limit_req zone=gorse_limit burst=20 nodelay;
+            proxy_pass http://localhost:8087;
+        }
+    }
+}
+```
+
+## Secrets Management
+
+### Using Environment Variables
+
+Never hardcode secrets in config files:
+
+```bash
+# .env file (don't commit to git)
+GORSE_SERVER_API_KEY=server_key_abc123
+GORSE_ADMIN_API_KEY=admin_key_xyz789
+GORSE_DATA_STORE=mysql://user:pass@host:3306/gorse
+GORSE_CACHE_STORE=redis://:pass@host:6379/0
+GORSE_DASHBOARD_PASSWORD=secure_password
+```
+
+```bash
+# Load environment and run
+source .env
+./gorse-master -c config.toml
+```
+
+### Using Docker Secrets
+
+```yaml docker-compose.yml
+version: '3.8'
+services:
+  gorse-master:
+    image: gorse/gorse-master
+    secrets:
+      - server_api_key
+      - admin_api_key
+      - db_password
+    environment:
+      GORSE_SERVER_API_KEY_FILE: /run/secrets/server_api_key
+      GORSE_ADMIN_API_KEY_FILE: /run/secrets/admin_api_key
+
+secrets:
+  server_api_key:
+    external: true
+  admin_api_key:
+    external: true
+  db_password:
+    external: true
+```
+
+### Using Kubernetes Secrets
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gorse-secrets
+type: Opaque
+stringData:
+  server-api-key: "server_key_abc123"
+  admin-api-key: "admin_key_xyz789"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gorse-master
+spec:
+  containers:
+  - name: gorse-master
+    image: gorse/gorse-master
+    env:
+    - name: GORSE_SERVER_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: gorse-secrets
+          key: server-api-key
+    - name: GORSE_ADMIN_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: gorse-secrets
+          key: admin-api-key
+```
+
+### Using HashiCorp Vault
+
+```bash
+# Store secrets in Vault
+vault kv put secret/gorse \
+  server_api_key=server_key_abc123 \
+  admin_api_key=admin_key_xyz789 \
+  db_password=secure_password
+
+# Retrieve and export
+export GORSE_SERVER_API_KEY=$(vault kv get -field=server_api_key secret/gorse)
+export GORSE_ADMIN_API_KEY=$(vault kv get -field=admin_api_key secret/gorse)
+```
+
+## Audit Logging
+
+Enable audit logging by monitoring:
+
+- API access logs (requests, responses, status codes)
+- Authentication attempts (successful and failed)
+- Configuration changes
+- Database queries (slow query logs)
+
+Example with structured logging:
+
+```bash
+# Forward Gorse logs to centralized logging
+./gorse-master -c config.toml 2>&1 | \
+  tee >(logger -t gorse-master) | \
+  jq -r '[.time, .level, .msg] | @tsv'
+```
+
+## Security Checklist
+
+<Steps>
+  <Step title="Enable Authentication">
+    ✓ Set `api_key` for server  
+    ✓ Set `admin_api_key` for master  
+    ✓ Configure dashboard authentication (basic or OIDC)
+  </Step>
+  
+  <Step title="Enable Encryption">
+    ✓ Enable SSL/TLS for master node  
+    ✓ Use TLS for database connections  
+    ✓ Use HTTPS for all external access
+  </Step>
+  
+  <Step title="Secure Databases">
+    ✓ Use strong passwords  
+    ✓ Limit user privileges  
+    ✓ Enable database authentication  
+    ✓ Use encrypted connections
+  </Step>
+  
+  <Step title="Network Security">
+    ✓ Configure firewall rules  
+    ✓ Use VPC/security groups  
+    ✓ Implement network isolation  
+    ✓ Add reverse proxy with security headers
+  </Step>
+  
+  <Step title="Secrets Management">
+    ✓ Use environment variables  
+    ✓ Never commit secrets to git  
+    ✓ Rotate keys regularly  
+    ✓ Use secret management systems
+  </Step>
+  
+  <Step title="Monitoring">
+    ✓ Enable audit logging  
+    ✓ Monitor authentication failures  
+    ✓ Set up security alerts  
+    ✓ Track API usage patterns
+  </Step>
+</Steps>
+
+## Security Updates
+
+Keep Gorse updated:
+
+```bash
+# Check current version
+./gorse-master --version
+
+# Download latest release
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_linux_amd64.zip
+unzip gorse_linux_amd64.zip
+
+# Backup and update
+sudo systemctl stop gorse-master
+sudo cp gorse-master /usr/local/bin/
+sudo systemctl start gorse-master
+```
+
+Subscribe to security notifications:
+- Watch the [Gorse GitHub repository](https://github.com/gorse-io/gorse)
+- Enable "Releases only" notifications
+- Review changelogs for security fixes

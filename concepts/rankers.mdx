@@ -1,0 +1,387 @@
+---
+title: Rankers
+description: Factorization machines and LLM-based ranking for combining recommenders
+---
+
+Rankers combine multiple recommender outputs into a unified ranking using learned models. Gorse supports two ranker types: Factorization Machines (FM) and LLM-based reranking.
+
+## Why Use Rankers?
+
+Individual recommenders capture different signals:
+- **Collaborative filtering**: User preference patterns
+- **Item-to-item**: Content similarity
+- **Non-personalized**: Global popularity
+
+Rankers learn to weight these signals based on actual user behavior, producing better recommendations than any single method.
+
+## Ranker Types
+
+### None (Sequential)
+
+No learned ranking - uses the first configured recommender.
+
+```toml
+[recommend.ranker]
+type = "none"
+recommenders = ["collaborative"]
+```
+
+**When to Use:**
+- Single high-quality recommender
+- Simple cold-start fallback chain
+- Development/testing phase
+
+### Factorization Machines (FM)
+
+Factorization machines learn feature interactions from multiple recommenders using gradient descent.
+
+```toml
+[recommend.ranker]
+type = "fm"
+recommenders = [
+  "collaborative",
+  "item-to-item/embedding_similar",
+  "non-personalized/trending"
+]
+fit_period = "60m"       # Retrain every 60 minutes
+fit_epoch = 50           # Training epochs
+optimize_period = "24h"  # Hyperparameter search frequency
+optimize_trials = 10     # Optuna trials
+cache_expire = "120h"    # Cache ranked results for 5 days
+
+[recommend.ranker.early_stopping]
+patience = 5
+```
+
+### LLM-Based Reranking
+
+Uses large language models to rerank recommendations based on semantic understanding.
+
+```toml
+[recommend.ranker]
+type = "llm"
+recommenders = [
+  "collaborative",
+  "item-to-item/content_similar"
+]
+query_template = "User {{ user.UserId }} with interests: {{ user.Labels.interests | join(', ') }}"
+document_template = "{{ item.Labels.title }}: {{ item.Labels.description }}"
+cache_expire = "120h"
+
+[recommend.ranker.reranker_api]
+url = "https://api.jina.ai/v1/rerank"
+model = "jina-reranker-v2-base-multilingual"
+auth_token = "${RERANKER_AUTH_TOKEN}"
+```
+
+## Factorization Machines Deep Dive
+
+### Model Architecture
+
+FM models second-order feature interactions:
+
+```
+y = w_0 + Σ w_i * x_i + Σ Σ <v_i, v_j> * x_i * x_j
+```
+
+Where:
+- `w_0`: Global bias
+- `w_i`: Feature weights (linear term)
+- `v_i, v_j`: Latent factor vectors (interaction term)
+- `x_i, x_j`: Feature values (recommender scores, user/item features)
+
+### Feature Engineering
+
+Gorse automatically constructs features from:
+
+1. **Recommender Scores**: Each recommender's score for user-item pair
+2. **User Features**: User labels (if configured)
+3. **Item Features**: Item labels (if configured)
+4. **User ID**: One-hot encoded user identifier
+5. **Item ID**: One-hot encoded item identifier
+
+### Training Process
+
+<Steps>
+  <Step title="Data Collection">
+    Collects positive feedback (clicks, purchases) and negative samples from recent user activity.
+  </Step>
+  
+  <Step title="Feature Extraction">
+    For each user-item pair, queries all configured recommenders and constructs feature vector.
+  </Step>
+  
+  <Step title="Model Training">
+    Uses stochastic gradient descent with early stopping to minimize binary cross-entropy loss.
+  </Step>
+  
+  <Step title="Hyperparameter Optimization">
+    Optuna searches for optimal learning rate, regularization, embedding dimensions, and batch size.
+  </Step>
+  
+  <Step title="Model Deployment">
+    Trained model is cached and used for real-time ranking.
+  </Step>
+</Steps>
+
+### Hyperparameters
+
+FM models automatically tune:
+
+- **Learning Rate**: `0.001` to `0.1` (log scale)
+- **Regularization**: `0.001` to `0.1` (log scale)
+- **Embedding Dimensions**: `16` (fixed in AFM implementation)
+- **Initialization Std Dev**: `0.001` to `0.1` (log scale)
+
+### Implementation Details
+
+```go
+// Source: model/ctr/fm.go
+type AFM struct {
+    B          *nn.Tensor    // Bias term
+    W          nn.Layer      // Linear weights
+    V          nn.Layer      // Embedding matrix
+    A, E       []nn.Layer    // Attention layers for embeddings
+    nFactors   int           // Embedding dimension (16)
+    lr         float32       // Learning rate
+    reg        float32       // Regularization coefficient
+}
+```
+
+The Attentional Factorization Machine (AFM) variant uses attention mechanisms to weight feature interactions.
+
+## LLM-Based Reranking Deep Dive
+
+### How It Works
+
+1. **Template Rendering**: Converts users and items into text using Jinja2 templates
+2. **Candidate Retrieval**: Fetches top-K items from configured recommenders
+3. **Reranking API Call**: Sends query and documents to reranker service
+4. **Score Fusion**: Combines original scores with reranker confidence
+
+### Template Syntax
+
+**Query Template** (represents the user):
+```jinja
+User profile: {{ user.Labels.bio }}
+Interests: {{ user.Labels.interests | join(', ') }}
+Recent activity: purchased {{ user.Labels.recent_purchases }}
+```
+
+**Document Template** (represents each item):
+```jinja
+Title: {{ item.Labels.title }}
+Description: {{ item.Labels.description }}
+Categories: {{ item.Categories | join(', ') }}
+Price: ${{ item.Labels.price }}
+```
+
+### Supported Reranker APIs
+
+Any OpenAPI-compatible reranker API works. Popular options:
+
+<Tabs>
+  <Tab title="Jina AI">
+    ```toml
+    [recommend.ranker.reranker_api]
+    url = "https://api.jina.ai/v1/rerank"
+    model = "jina-reranker-v2-base-multilingual"
+    auth_token = "${JINA_API_KEY}"
+    ```
+    
+    Supports multilingual reranking with semantic understanding.
+  </Tab>
+  
+  <Tab title="Cohere">
+    ```toml
+    [recommend.ranker.reranker_api]
+    url = "https://api.cohere.ai/v1/rerank"
+    model = "rerank-english-v2.0"
+    auth_token = "${COHERE_API_KEY}"
+    ```
+    
+    High-quality English reranking.
+  </Tab>
+  
+  <Tab title="Self-Hosted">
+    ```toml
+    [recommend.ranker.reranker_api]
+    url = "http://localhost:8000/rerank"
+    model = "custom-reranker"
+    auth_token = "internal-key"
+    ```
+    
+    Use your own reranker service.
+  </Tab>
+</Tabs>
+
+### Performance Considerations
+
+- **Latency**: LLM reranking adds 100-500ms per request
+- **Cost**: API calls cost money (cache aggressively)
+- **Rate Limits**: Configure `cache_expire` to stay within limits
+
+**Optimization Tips:**
+
+1. **Cache extensively**: Set `cache_expire = "168h"` (7 days)
+2. **Limit candidates**: Rerank top 50-100 items, not thousands
+3. **Batch requests**: Group user requests when possible
+4. **Monitor costs**: Track API usage and spending
+
+## Choosing a Ranker
+
+<CardGroup cols={2}>
+  <Card title="None" icon="link">
+    **Use When:**
+    - Single strong recommender
+    - Minimal complexity needed
+    - Cold-start only scenarios
+    
+    **Pros:** Simple, fast, no training
+    
+    **Cons:** No signal fusion
+  </Card>
+  
+  <Card title="Factorization Machines" icon="chart-network">
+    **Use When:**
+    - Multiple recommenders available
+    - High traffic (ROI on training)
+    - Structured features (user/item metadata)
+    
+    **Pros:** Fast inference, learnable, interpretable
+    
+    **Cons:** Requires training data, periodic retraining
+  </Card>
+  
+  <Card title="LLM Reranking" icon="brain">
+    **Use When:**
+    - Rich text descriptions available
+    - Quality > speed
+    - Budget for API costs
+    
+    **Pros:** Semantic understanding, no training
+    
+    **Cons:** Slow, expensive, requires external API
+  </Card>
+</CardGroup>
+
+## Configuration Examples
+
+### E-commerce with FM Ranker
+
+```toml
+[recommend.ranker]
+type = "fm"
+recommenders = [
+  "collaborative",                    # Purchase history
+  "item-to-item/product_similar",    # Similar products
+  "item-to-item/brand_similar",      # Same brand items
+  "non-personalized/bestsellers",    # Popular products
+  "non-personalized/new_arrivals"    # Recent additions
+]
+fit_period = "30m"        # Retrain frequently
+fit_epoch = 100
+optimize_period = "12h"   # Tune twice daily
+optimize_trials = 20
+cache_expire = "72h"      # Cache for 3 days
+
+[recommend.ranker.early_stopping]
+patience = 10
+```
+
+### Content Platform with LLM Reranking
+
+```toml
+[recommend.ranker]
+type = "llm"
+recommenders = [
+  "collaborative",
+  "item-to-item/topic_similar",
+  "user-to-user/interest_match"
+]
+query_template = '''
+User interests: {{ user.Labels.interests | join(', ') }}
+Reading level: {{ user.Labels.reading_level }}
+Preferred topics: {{ user.Labels.preferred_topics | join(', ') }}
+'''
+document_template = '''
+{{ item.Labels.title }}
+Author: {{ item.Labels.author }}
+Summary: {{ item.Labels.summary }}
+Topics: {{ item.Labels.topics | join(', ') }}
+'''
+cache_expire = "120h"  # Cache for 5 days
+
+[recommend.ranker.reranker_api]
+url = "https://api.jina.ai/v1/rerank"
+model = "jina-reranker-v2-base-multilingual"
+auth_token = "${JINA_API_KEY}"
+```
+
+### Hybrid Approach
+
+Use FM for most users, LLM for premium users:
+
+```toml
+# Default: FM ranker
+[recommend.ranker]
+type = "fm"
+recommenders = ["collaborative", "item-to-item/similar"]
+fit_period = "60m"
+fit_epoch = 50
+
+# In application code:
+# if user.is_premium:
+#     use LLM reranking endpoint
+# else:
+#     use FM ranking endpoint
+```
+
+## Monitoring Ranker Performance
+
+### Metrics to Track
+
+- **AUC**: Area under ROC curve (FM only)
+- **Precision@K**: Relevant items in top K
+- **Recall@K**: Coverage of relevant items
+- **NDCG**: Normalized discounted cumulative gain
+- **Training Time**: How long retraining takes
+- **Inference Latency**: Time to rank N items
+
+### Evaluation Strategy
+
+1. **Hold-out validation**: 80/20 train/test split on feedback data
+2. **Temporal validation**: Train on past, test on recent
+3. **A/B testing**: Compare ranker variants in production
+4. **Offline metrics**: AUC, precision, recall
+5. **Online metrics**: CTR, conversion rate, engagement
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Start with FM before LLM">
+    FM is faster, cheaper, and works well for most use cases. Only switch to LLM if you have rich text and need semantic understanding.
+  </Accordion>
+  
+  <Accordion title="Use diverse recommenders">
+    Include at least one collaborative, one content-based, and one non-personalized recommender for best fusion.
+  </Accordion>
+  
+  <Accordion title="Tune cache expiration">
+    Balance freshness vs. computational cost. Longer cache (120h+) for stable recommendations, shorter (24h) for trending content.
+  </Accordion>
+  
+  <Accordion title="Monitor training metrics">
+    Set up alerts for training failures or performance degradation. Track AUC and precision over time.
+  </Accordion>
+  
+  <Accordion title="Test templates carefully">
+    LLM templates significantly impact quality. A/B test different phrasings and include the most predictive features.
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+- [Recommenders](/concepts/recommenders) - Individual recommender types
+- [Collaborative Filtering](/concepts/collaborative-filtering) - Matrix factorization details
+- [Configuration Reference](/deployment/configuration) - Full ranker configuration options

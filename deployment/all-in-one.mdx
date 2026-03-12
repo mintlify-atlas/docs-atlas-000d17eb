@@ -1,0 +1,392 @@
+---
+title: All-in-One Deployment
+description: Deploy a single-node Gorse instance with all components in one process
+---
+
+# All-in-One Deployment
+
+The all-in-one deployment mode runs the master, worker, and server components in a single process. This is the simplest way to deploy Gorse and is ideal for development, testing, or small-scale production deployments.
+
+## Prerequisites
+
+- Go 1.18 or higher (for building from source)
+- Or pre-built `gorse-in-one` binary
+- A supported database (MySQL, PostgreSQL, MongoDB, or SQLite)
+- A cache store (Redis, or use the same database)
+
+## Installation
+
+### Download Pre-built Binary
+
+<CodeGroup>
+
+```bash Linux (amd64)
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_linux_amd64.zip
+unzip gorse_linux_amd64.zip
+chmod +x gorse-in-one
+```
+
+```bash Linux (arm64)
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_linux_arm64.zip
+unzip gorse_linux_arm64.zip
+chmod +x gorse-in-one
+```
+
+```bash macOS (amd64)
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_darwin_amd64.zip
+unzip gorse_darwin_amd64.zip
+chmod +x gorse-in-one
+```
+
+```bash macOS (arm64)
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_darwin_arm64.zip
+unzip gorse_darwin_arm64.zip
+chmod +x gorse-in-one
+```
+
+</CodeGroup>
+
+### Build from Source
+
+```bash
+git clone https://github.com/gorse-io/gorse.git
+cd gorse
+go build -o gorse-in-one cmd/gorse-in-one/main.go
+```
+
+## Configuration
+
+Create a configuration file `config.toml`. Here's a minimal example:
+
+```toml config.toml
+[database]
+# Cache store - use Redis for production
+cache_store = "redis://localhost:6379/0"
+
+# Data store - use MySQL, PostgreSQL, or MongoDB for production
+data_store = "mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse"
+
+[master]
+# gRPC port for internal communication
+port = 8086
+host = "0.0.0.0"
+
+# HTTP port for dashboard and APIs
+http_port = 8088
+http_host = "0.0.0.0"
+
+# Number of working jobs (set to number of CPU cores)
+n_jobs = 4
+
+# Dashboard credentials (optional)
+dashboard_user_name = "admin"
+dashboard_password = "password"
+
+[server]
+# Default number of recommendations to return
+default_n = 10
+
+# Automatically create users/items when inserting feedback
+auto_insert_user = true
+auto_insert_item = true
+
+[recommend]
+# Cache settings
+cache_size = 100
+cache_expire = "72h"
+
+[recommend.data_source]
+# Define what feedback types are positive signals
+positive_feedback_types = ["star", "like", "purchase"]
+read_feedback_types = ["read", "view"]
+
+[recommend.collaborative]
+# Enable collaborative filtering with matrix factorization
+type = "mf"
+fit_period = "60m"
+```
+
+## Running the All-in-One Node
+
+<Steps>
+
+<Step title="Start Gorse with configuration file">
+
+```bash
+./gorse-in-one --config config.toml
+```
+
+The all-in-one node will start all three components (master, worker, and server) in a single process.
+
+</Step>
+
+<Step title="Verify the service is running">
+
+Check that the HTTP API is accessible:
+
+```bash
+curl http://localhost:8088/api/health
+```
+
+You should see a response indicating the service is healthy.
+
+</Step>
+
+<Step title="Access the dashboard">
+
+Open your browser and navigate to:
+
+```
+http://localhost:8088/
+```
+
+If you configured dashboard credentials, you'll be prompted to log in.
+
+</Step>
+
+</Steps>
+
+## Command Line Options
+
+The `gorse-in-one` command supports several flags:
+
+| Flag | Description | Default |
+|------|-------------|--------|
+| `--config`, `-c` | Path to configuration file | Required |
+| `--cache-path` | Path to cache directory | `~/.gorse/var/lib/master` |
+| `--log-path` | Path to log file | stdout |
+| `--log-max-size` | Maximum log file size (MB) | 0 (unlimited) |
+| `--log-max-age` | Maximum log file age (days) | 0 (keep all) |
+| `--log-max-backups` | Maximum number of log backups | 0 (keep all) |
+| `--debug` | Enable debug logging | false |
+| `--version`, `-v` | Show version information | - |
+
+### Example with Custom Paths
+
+```bash
+./gorse-in-one \
+  --config /etc/gorse/config.toml \
+  --cache-path /var/lib/gorse/cache \
+  --log-path /var/log/gorse/gorse.log \
+  --log-max-size 100 \
+  --log-max-backups 10
+```
+
+## Playground Mode
+
+Gorse includes a playground mode for quick testing with sample data:
+
+```bash
+# Start with GitHub repositories dataset
+./gorse-in-one --playground
+
+# Start with MovieLens 100K dataset
+./gorse-in-one --playground ml-100k
+```
+
+Playground mode will:
+- Automatically generate a configuration file
+- Use SQLite for storage (no external database needed)
+- Download and import sample data
+- Start the service with all components
+
+After starting, you can access:
+- **Dashboard**: http://127.0.0.1:8088/overview
+- **API Documentation**: http://127.0.0.1:8088/apidocs
+
+## Running as a System Service
+
+### Using systemd (Linux)
+
+Create a systemd service file `/etc/systemd/system/gorse.service`:
+
+```ini
+[Unit]
+Description=Gorse Recommender System (All-in-One)
+After=network.target mysql.service redis.service
+
+[Service]
+Type=simple
+User=gorse
+Group=gorse
+WorkingDirectory=/opt/gorse
+ExecStart=/opt/gorse/gorse-in-one --config /etc/gorse/config.toml --log-path /var/log/gorse/gorse.log
+Restart=on-failure
+RestartSec=10
+
+# Environment variables (optional)
+# Environment="GORSE_CACHE_STORE=redis://localhost:6379/0"
+# Environment="GORSE_DATA_STORE=mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse"
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start the service:
+
+```bash
+sudo systemctl enable gorse
+sudo systemctl start gorse
+sudo systemctl status gorse
+```
+
+View logs:
+
+```bash
+sudo journalctl -u gorse -f
+```
+
+## Database Setup
+
+### MySQL
+
+```sql
+CREATE DATABASE gorse;
+CREATE USER 'gorse'@'%' IDENTIFIED BY 'gorse_pass';
+GRANT ALL PRIVILEGES ON gorse.* TO 'gorse'@'%';
+FLUSH PRIVILEGES;
+```
+
+Connection string:
+```
+mysql://gorse:gorse_pass@tcp(localhost:3306)/gorse
+```
+
+### PostgreSQL
+
+```sql
+CREATE DATABASE gorse;
+CREATE USER gorse WITH PASSWORD 'gorse_pass';
+GRANT ALL PRIVILEGES ON DATABASE gorse TO gorse;
+```
+
+Connection string:
+```
+postgres://gorse:gorse_pass@localhost:5432/gorse?sslmode=disable
+```
+
+### MongoDB
+
+```javascript
+use gorse
+db.createUser({
+  user: "gorse",
+  pwd: "gorse_pass",
+  roles: [{ role: "readWrite", db: "gorse" }]
+})
+```
+
+Connection string:
+```
+mongodb://gorse:gorse_pass@localhost:27017/gorse
+```
+
+### SQLite (Development Only)
+
+No setup required. Just specify a file path:
+
+```
+sqlite:///var/lib/gorse/data.db
+```
+
+## Monitoring
+
+The all-in-one node exposes Prometheus metrics at:
+
+```
+http://localhost:8088/metrics
+```
+
+Key metrics to monitor:
+- `gorse_master_nodes`: Number of connected worker/server nodes (should be 0 for all-in-one)
+- `gorse_cache_size`: Size of recommendation cache
+- `gorse_data_store_operations`: Database operation counts
+- `gorse_recommendation_latency`: Recommendation request latency
+
+## Upgrading
+
+<Steps>
+
+<Step title="Backup your data">
+
+```bash
+# Backup configuration
+cp /etc/gorse/config.toml /etc/gorse/config.toml.backup
+
+# Backup database (example for MySQL)
+mysqldump -u gorse -p gorse > gorse_backup.sql
+```
+
+</Step>
+
+<Step title="Stop the service">
+
+```bash
+sudo systemctl stop gorse
+# Or if running manually
+kill <pid>
+```
+
+</Step>
+
+<Step title="Replace the binary">
+
+```bash
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_linux_amd64.zip
+unzip gorse_linux_amd64.zip
+sudo mv gorse-in-one /opt/gorse/gorse-in-one
+```
+
+</Step>
+
+<Step title="Start the service">
+
+```bash
+sudo systemctl start gorse
+```
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+### Service won't start
+
+1. Check configuration file syntax:
+   ```bash
+   ./gorse-in-one --config config.toml --version
+   ```
+
+2. Verify database connectivity:
+   ```bash
+   # For MySQL
+   mysql -h localhost -u gorse -p
+   
+   # For PostgreSQL
+   psql -h localhost -U gorse -d gorse
+   ```
+
+3. Check port availability:
+   ```bash
+   netstat -tuln | grep 8088
+   ```
+
+### High memory usage
+
+- Reduce `cache_size` in the `[recommend]` section
+- Reduce `n_jobs` in the `[master]` section
+- Enable `active_user_ttl` to limit cached recommendations
+
+### Slow recommendations
+
+- Increase `cache_expire` to keep recommendations cached longer
+- Add more CPU cores and increase `n_jobs`
+- Optimize database queries by adding indexes
+- Use Redis for cache store instead of database
+
+## Next Steps
+
+- [Configure recommendation settings](/deployment/configuration)
+- [Deploy distributed cluster](/deployment/distributed) for production scale
+- [Set up Docker deployment](/deployment/docker)

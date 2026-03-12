@@ -1,0 +1,502 @@
+---
+title: 'Feedback Insertion'
+description: 'Insert and manage user-item interactions'
+---
+
+## Insert Feedback (Accumulate)
+
+Insert feedback that accumulates values for existing feedback.
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST http://localhost:8087/api/feedback \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '[
+    {
+      "FeedbackType": "click",
+      "UserId": "user123",
+      "ItemId": "item456",
+      "Value": 1.0,
+      "Timestamp": "2024-01-15T10:30:00Z",
+      "Comment": "Product page view"
+    },
+    {
+      "FeedbackType": "purchase",
+      "UserId": "user123",
+      "ItemId": "item789",
+      "Value": 1.0,
+      "Timestamp": "2024-01-15T10:35:00Z"
+    }
+  ]'
+```
+
+```python Python
+import requests
+from datetime import datetime
+
+feedback = [
+    {
+        "FeedbackType": "click",
+        "UserId": "user123",
+        "ItemId": "item456",
+        "Value": 1.0,
+        "Timestamp": datetime.now().isoformat(),
+        "Comment": "Product page view"
+    }
+]
+
+response = requests.post(
+    "http://localhost:8087/api/feedback",
+    json=feedback,
+    headers={"X-API-Key": "your_api_key"}
+)
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+POST /api/feedback
+```
+
+### Request Body
+
+Array of feedback objects:
+
+<ParamField body="FeedbackType" type="string" required>
+  Type of feedback (e.g., "click", "purchase", "like", "rate")
+</ParamField>
+
+<ParamField body="UserId" type="string" required>
+  User ID who provided the feedback
+</ParamField>
+
+<ParamField body="ItemId" type="string" required>
+  Item ID that received the feedback
+</ParamField>
+
+<ParamField body="Value" type="number" default="1.0">
+  Numeric value of the feedback (e.g., rating score, quantity)
+</ParamField>
+
+<ParamField body="Timestamp" type="string">
+  When the feedback occurred (ISO 8601 or various date formats). Defaults to current time if omitted.
+</ParamField>
+
+<ParamField body="Comment" type="string">
+  Optional comment about the feedback
+</ParamField>
+
+### Response
+
+```json
+{
+  "RowAffected": 2
+}
+```
+
+### Behavior
+
+- If feedback already exists for the same (UserId, ItemId, FeedbackType), the **value is accumulated**
+- For example, if a "click" with value 1.0 exists, inserting another "click" with value 1.0 results in total value 2.0
+
+## Insert Feedback (Overwrite)
+
+Insert feedback that overwrites existing feedback values.
+
+```bash
+curl -X PUT http://localhost:8087/api/feedback \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '[
+    {
+      "FeedbackType": "rate",
+      "UserId": "user123",
+      "ItemId": "item456",
+      "Value": 4.5,
+      "Timestamp": "2024-01-15T10:30:00Z"
+    }
+  ]'
+```
+
+### Endpoint
+
+```
+PUT /api/feedback
+```
+
+### Request Body
+
+Same structure as POST (array of feedback objects).
+
+### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+### Behavior
+
+- If feedback already exists for the same (UserId, ItemId, FeedbackType), the **value is overwritten**
+- Use this for ratings or other feedback where you want to replace the old value
+
+## Get All Feedback
+
+Retrieve a paginated list of all feedback.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/feedback?n=100&cursor="
+```
+
+### Endpoint
+
+```
+GET /api/feedback
+```
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of feedback records to return
+</ParamField>
+
+<ParamField query="cursor" type="string">
+  Pagination cursor for the next page
+</ParamField>
+
+### Response
+
+```json
+{
+  "Cursor": "next_cursor_value",
+  "Feedback": [
+    {
+      "FeedbackType": "click",
+      "UserId": "user123",
+      "ItemId": "item456",
+      "Value": 1.0,
+      "Timestamp": "2024-01-15T10:30:00Z",
+      "Updated": "2024-01-15T10:30:00Z",
+      "Comment": "Product page view"
+    }
+  ]
+}
+```
+
+<ResponseField name="Cursor" type="string">
+  Cursor for the next page
+</ResponseField>
+
+<ResponseField name="Feedback" type="array">
+  Array of feedback objects
+</ResponseField>
+
+## Get Feedback by Type
+
+Retrieve feedback filtered by feedback type.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/feedback/purchase?n=100"
+```
+
+### Endpoint
+
+```
+GET /api/feedback/{feedback-type}
+```
+
+### Path Parameters
+
+<ParamField path="feedback-type" type="string" required>
+  Feedback type to filter by
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of feedback records to return
+</ParamField>
+
+<ParamField query="cursor" type="string">
+  Pagination cursor
+</ParamField>
+
+### Response
+
+Same structure as Get All Feedback.
+
+## Get User Feedback
+
+Retrieve all feedback from a specific user.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/user/user123/feedback
+```
+
+### Endpoint
+
+```
+GET /api/user/{user-id}/feedback
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID to get feedback for
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "FeedbackType": "click",
+    "UserId": "user123",
+    "ItemId": "item456",
+    "Value": 1.0,
+    "Timestamp": "2024-01-15T10:30:00Z",
+    "Updated": "2024-01-15T10:30:00Z",
+    "Comment": ""
+  }
+]
+```
+
+## Get User Feedback by Type
+
+Retrieve feedback from a user filtered by type.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/user/user123/feedback/purchase
+```
+
+### Endpoint
+
+```
+GET /api/user/{user-id}/feedback/{feedback-type}
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID
+</ParamField>
+
+<ParamField path="feedback-type" type="string" required>
+  Feedback type to filter by
+</ParamField>
+
+### Response
+
+Array of feedback objects.
+
+## Get Item Feedback
+
+Retrieve all feedback for a specific item.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/item/item456/feedback/
+```
+
+### Endpoint
+
+```
+GET /api/item/{item-id}/feedback/
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID to get feedback for
+</ParamField>
+
+### Response
+
+Array of feedback objects.
+
+## Get Item Feedback by Type
+
+Retrieve feedback for an item filtered by type.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/item/item456/feedback/purchase
+```
+
+### Endpoint
+
+```
+GET /api/item/{item-id}/feedback/{feedback-type}
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID
+</ParamField>
+
+<ParamField path="feedback-type" type="string" required>
+  Feedback type to filter by
+</ParamField>
+
+### Response
+
+Array of feedback objects.
+
+## Get User-Item Feedback
+
+Retrieve all feedback between a specific user and item.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/feedback/user123/item456
+```
+
+### Endpoint
+
+```
+GET /api/feedback/{user-id}/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID
+</ParamField>
+
+<ParamField path="item-id" type="string" required>
+  Item ID
+</ParamField>
+
+### Response
+
+Array of feedback objects.
+
+## Get Typed User-Item Feedback
+
+Retrieve specific feedback type between a user and item.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/feedback/purchase/user123/item456
+```
+
+### Endpoint
+
+```
+GET /api/feedback/{feedback-type}/{user-id}/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="feedback-type" type="string" required>
+  Feedback type
+</ParamField>
+
+<ParamField path="user-id" type="string" required>
+  User ID
+</ParamField>
+
+<ParamField path="item-id" type="string" required>
+  Item ID
+</ParamField>
+
+### Response
+
+```json
+{
+  "FeedbackType": "purchase",
+  "UserId": "user123",
+  "ItemId": "item456",
+  "Value": 1.0,
+  "Timestamp": "2024-01-15T10:30:00Z",
+  "Updated": "2024-01-15T10:30:00Z",
+  "Comment": ""
+}
+```
+
+## Delete User-Item Feedback
+
+Delete all feedback between a user and item.
+
+```bash
+curl -X DELETE http://localhost:8087/api/feedback/user123/item456 \
+  -H "X-API-Key: your_api_key"
+```
+
+### Endpoint
+
+```
+DELETE /api/feedback/{user-id}/{item-id}
+```
+
+### Response
+
+```json
+{
+  "RowAffected": 3
+}
+```
+
+## Delete Typed User-Item Feedback
+
+Delete specific feedback type between a user and item.
+
+```bash
+curl -X DELETE http://localhost:8087/api/feedback/click/user123/item456 \
+  -H "X-API-Key: your_api_key"
+```
+
+### Endpoint
+
+```
+DELETE /api/feedback/{feedback-type}/{user-id}/{item-id}
+```
+
+### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+## Auto-Insert Users and Items
+
+By default, Gorse can automatically create users and items when feedback is inserted if they don't exist. This is controlled by:
+
+```toml
+[server]
+auto_insert_user = true
+auto_insert_item = true
+```
+
+If disabled, feedback insertion will fail if the user or item doesn't exist.
+
+## Feedback Types
+
+Feedback types are flexible and can be any string. Common examples:
+
+- `click` - User clicked on item
+- `view` - User viewed item details
+- `purchase` - User purchased item
+- `like` - User liked the item
+- `rate` - User rated the item (use Value for rating score)
+- `add_to_cart` - User added to cart
+- `favorite` - User favorited the item
+
+Configure which feedback types are considered positive for recommendations:
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["purchase", "like", "rate>3"]
+```

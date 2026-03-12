@@ -1,0 +1,454 @@
+---
+title: Monitoring
+description: Monitor Gorse with Prometheus metrics and system observability
+---
+
+Gorse exposes Prometheus metrics for comprehensive system monitoring and observability. All metrics are exposed on the master node's HTTP port (default: 8088) at the `/metrics` endpoint.
+
+## Metrics Endpoint
+
+Metrics are available at:
+
+```
+http://<master-host>:8088/metrics
+```
+
+Configure Prometheus to scrape this endpoint:
+
+```yaml prometheus.yml
+scrape_configs:
+  - job_name: 'gorse'
+    static_configs:
+      - targets: ['localhost:8088']
+```
+
+## Server Metrics
+
+These metrics track REST API performance on server nodes.
+
+### gorse_server_rest_api_request_seconds
+
+Histogram of REST API request duration in seconds.
+
+**Type:** Histogram  
+**Labels:**
+- `api` - API endpoint name
+
+**Source:** `server/metrics.go:23`
+
+```promql
+# 95th percentile API latency
+histogram_quantile(0.95, rate(gorse_server_rest_api_request_seconds_bucket[5m]))
+
+# API request rate by endpoint
+rate(gorse_server_rest_api_request_seconds_count[5m])
+```
+
+## Master Metrics
+
+These metrics track recommendation engine performance, data statistics, and model quality.
+
+### Dataset Loading
+
+#### gorse_master_load_dataset_step_seconds
+
+Gauge tracking time spent on each step of dataset loading.
+
+**Type:** Gauge  
+**Labels:**
+- `step` - Loading step name
+
+**Source:** `master/metrics.go:34`
+
+#### gorse_master_load_dataset_total_seconds
+
+Gauge of total time to load the dataset.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:39`
+
+### Neighbor Finding
+
+#### gorse_master_find_user_neighbors_seconds
+
+Gauge tracking time for user neighbor finding steps.
+
+**Type:** Gauge  
+**Labels:**
+- `step` - Processing step name
+
+**Source:** `master/metrics.go:44`
+
+#### gorse_master_find_user_neighbors_total_seconds
+
+Total time to find user neighbors.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:49`
+
+#### gorse_master_find_item_neighbors_seconds
+
+Gauge tracking time for item neighbor finding steps.
+
+**Type:** Gauge  
+**Labels:**
+- `step` - Processing step name
+
+**Source:** `master/metrics.go:54`
+
+#### gorse_master_find_item_neighbors_total_seconds
+
+Total time to find item neighbors.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:59`
+
+#### gorse_master_update_user_neighbors_total
+
+Number of user neighbors updated.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:64`
+
+#### gorse_master_update_item_neighbors_total
+
+Number of item neighbors updated.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:69`
+
+### Cache Management
+
+#### gorse_master_cache_scanned_total
+
+Number of cache entries scanned.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:74`
+
+#### gorse_master_cache_reclaimed_total
+
+Number of cache entries reclaimed.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:79`
+
+#### gorse_master_cache_scanned_seconds
+
+Time spent scanning cache.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:84`
+
+### Collaborative Filtering Model
+
+#### gorse_master_collaborative_filtering_fit_seconds
+
+Time to fit the collaborative filtering model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:90`
+
+#### gorse_master_collaborative_filtering_search_seconds
+
+Time for collaborative filtering hyperparameter search.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:95`
+
+#### gorse_master_collaborative_filtering_ndcg_10
+
+NDCG@10 metric for collaborative filtering model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:100`
+
+```promql
+# Track CF model quality
+gorse_master_collaborative_filtering_ndcg_10
+```
+
+#### gorse_master_collaborative_filtering_precision_10
+
+Precision@10 for collaborative filtering model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:105`
+
+#### gorse_master_collaborative_filtering_recall_10
+
+Recall@10 for collaborative filtering model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:110`
+
+#### gorse_master_collaborative_filtering_search_precision_10
+
+Search precision@10 for collaborative filtering.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:115`
+
+### Ranking Model
+
+#### gorse_master_ranking_fit_seconds
+
+Time to fit the ranking model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:120`
+
+#### gorse_master_ranking_search_seconds
+
+Time for ranking model hyperparameter search.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:125`
+
+#### gorse_master_ranking_model_precision
+
+Precision metric for the ranking model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:130`
+
+#### gorse_master_ranking_model_recall
+
+Recall metric for the ranking model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:135`
+
+#### gorse_master_ranking_model_auc
+
+AUC metric for the ranking model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:140`
+
+```promql
+# Monitor ranking model performance
+gorse_master_ranking_model_auc
+```
+
+#### gorse_master_ranking_search_precision
+
+Search precision for the ranking model.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:145`
+
+### Data Statistics
+
+#### gorse_master_users_total
+
+Total number of users in the system.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:151`
+
+#### gorse_master_active_users_total
+
+Number of active users.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:156`
+
+#### gorse_master_inactive_users_total
+
+Number of inactive users.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:161`
+
+#### gorse_master_items_total
+
+Total number of items in the system.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:166`
+
+#### gorse_master_active_items_total
+
+Number of active items.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:171`
+
+#### gorse_master_inactive_items_total
+
+Number of inactive items.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:176`
+
+#### gorse_master_user_labels_total
+
+Total number of user labels.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:181`
+
+#### gorse_master_item_labels_total
+
+Total number of item labels.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:186`
+
+#### gorse_master_feedbacks_total
+
+Total feedback count.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:191`
+
+#### gorse_master_implicit_feedbacks_total
+
+Total implicit feedback count.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:196`
+
+#### gorse_master_positive_feedbacks_total
+
+Total positive feedback count.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:201`
+
+#### gorse_master_negative_feedbacks_total
+
+Total negative feedback count.
+
+**Type:** Gauge  
+**Source:** `master/metrics.go:206`
+
+```promql
+# Monitor system growth
+rate(gorse_master_feedbacks_total[1h])
+rate(gorse_master_users_total[1h])
+rate(gorse_master_items_total[1h])
+```
+
+### Memory Usage
+
+#### gorse_master_memory_inuse_bytes
+
+Memory in use by data structures.
+
+**Type:** Gauge  
+**Labels:**
+- `data` - Data structure type
+
+**Source:** `master/metrics.go:211`
+
+```promql
+# Memory usage by data type
+sum by (data) (gorse_master_memory_inuse_bytes)
+```
+
+## Alerting Examples
+
+Set up alerts for critical conditions:
+
+```yaml
+groups:
+  - name: gorse
+    rules:
+      # Model quality degradation
+      - alert: CollaborativeFilteringQualityLow
+        expr: gorse_master_collaborative_filtering_ndcg_10 < 0.1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CF model quality is low"
+
+      # High API latency
+      - alert: HighAPILatency
+        expr: histogram_quantile(0.95, rate(gorse_server_rest_api_request_seconds_bucket[5m])) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "95th percentile API latency exceeds 1s"
+
+      # Data freshness
+      - alert: NoRecentFeedback
+        expr: rate(gorse_master_feedbacks_total[1h]) == 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "No new feedback received"
+```
+
+## Grafana Dashboard
+
+Create dashboards to visualize:
+
+- **System Overview**: Users, items, feedback counts
+- **Model Performance**: NDCG, precision, recall, AUC metrics
+- **API Performance**: Request rates, latency percentiles
+- **Resource Usage**: Memory consumption by data type
+- **Training Progress**: Model fitting and search times
+
+Example dashboard panels:
+
+```promql
+# Recommendation quality trend
+gorse_master_collaborative_filtering_ndcg_10
+
+# API throughput
+sum(rate(gorse_server_rest_api_request_seconds_count[5m]))
+
+# Active users ratio
+gorse_master_active_users_total / gorse_master_users_total
+```
+
+## Log Monitoring
+
+Gorse logs are written to stdout/stderr. Configure log aggregation:
+
+```yaml docker-compose.yml
+services:
+  gorse-master:
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+```
+
+Log levels can be controlled through the application configuration. Monitor for ERROR and WARN level messages to detect operational issues.
+
+## Health Checks
+
+Implement health checks for orchestration platforms:
+
+```yaml docker-compose.yml
+healthcheck:
+  test: ["CMD", "curl", "-f", "http://localhost:8088/api/dashboard/cluster"]
+  interval: 30s
+  timeout: 10s
+  retries: 3
+```
+
+For Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /api/dashboard/cluster
+    port: 8088
+  initialDelaySeconds: 30
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /api/dashboard/cluster
+    port: 8088
+  initialDelaySeconds: 5
+  periodSeconds: 5
+```

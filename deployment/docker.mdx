@@ -1,0 +1,709 @@
+---
+title: Docker Deployment
+description: Deploy Gorse using Docker and Docker Compose
+---
+
+# Docker Deployment
+
+Gorse provides official Docker images for all components. This guide covers deployment using Docker Compose and Kubernetes.
+
+## Docker Images
+
+Official images are available on Docker Hub:
+
+- `zhenghaoz/gorse-master` - Master node
+- `zhenghaoz/gorse-worker` - Worker node
+- `zhenghaoz/gorse-server` - Server node
+- `zhenghaoz/gorse-in-one` - All-in-one deployment
+
+Images are tagged with version numbers (e.g., `v0.4.15`) and `latest`.
+
+## Docker Compose Deployment
+
+### All-in-One with MySQL
+
+Simple deployment for development and testing:
+
+```yaml docker-compose.yml
+version: "3"
+services:
+  mysql:
+    image: mysql/mysql-server
+    restart: unless-stopped
+    ports:
+      - 3306:3306
+    environment:
+      MYSQL_ROOT_PASSWORD: root_pass
+      MYSQL_DATABASE: gorse
+      MYSQL_USER: gorse
+      MYSQL_PASSWORD: gorse_pass
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    ports:
+      - 6379:6379
+
+  gorse:
+    image: zhenghaoz/gorse-in-one
+    restart: unless-stopped
+    ports:
+      - 8086:8086  # gRPC port
+      - 8088:8088  # HTTP dashboard
+    environment:
+      GORSE_CACHE_STORE: redis://redis:6379/0
+      GORSE_DATA_STORE: mysql://gorse:gorse_pass@tcp(mysql:3306)/gorse
+    command: >
+      -c /etc/gorse/config.toml
+      --log-path /var/log/gorse/gorse.log
+      --cache-path /var/lib/gorse/cache
+    volumes:
+      - ./config/config.toml:/etc/gorse/config.toml
+      - gorse_log:/var/log/gorse
+      - gorse_data:/var/lib/gorse
+    depends_on:
+      - mysql
+      - redis
+
+volumes:
+  mysql_data:
+  gorse_log:
+  gorse_data:
+```
+
+### Distributed Cluster
+
+Production-ready distributed deployment:
+
+```yaml docker-compose.yml
+version: "3"
+services:
+  mysql:
+    image: mysql/mysql-server
+    restart: unless-stopped
+    ports:
+      - 3306:3306
+    environment:
+      MYSQL_ROOT_PASSWORD: root_pass
+      MYSQL_DATABASE: gorse
+      MYSQL_USER: gorse
+      MYSQL_PASSWORD: gorse_pass
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    ports:
+      - 6379:6379
+
+  master:
+    image: zhenghaoz/gorse-master
+    restart: unless-stopped
+    ports:
+      - 8086:8086  # gRPC
+      - 8088:8088  # Dashboard
+    environment:
+      GORSE_CACHE_STORE: redis://redis:6379/0
+      GORSE_DATA_STORE: mysql://gorse:gorse_pass@tcp(mysql:3306)/gorse
+      GORSE_BLOB_URI: /var/lib/gorse/blob
+    command: >
+      -c /etc/gorse/config.toml
+      --log-path /var/log/gorse/master.log
+      --cache-path /var/lib/gorse/master
+    volumes:
+      - ./config/config.toml:/etc/gorse/config.toml
+      - gorse_log:/var/log/gorse
+      - master_data:/var/lib/gorse/master
+      - blob_data:/var/lib/gorse/blob
+    depends_on:
+      - mysql
+      - redis
+
+  worker:
+    image: zhenghaoz/gorse-worker
+    restart: unless-stopped
+    ports:
+      - 8089:8089  # Metrics
+    command: >
+      --master-host master --master-port 8086
+      --http-host 0.0.0.0 --http-port 8089
+      --log-path /var/log/gorse/worker.log
+      --cache-path /var/lib/gorse/worker_cache.data
+      --jobs 4
+    volumes:
+      - gorse_log:/var/log/gorse
+      - worker_data:/var/lib/gorse
+    depends_on:
+      - master
+    deploy:
+      replicas: 2  # Scale workers
+
+  server:
+    image: zhenghaoz/gorse-server
+    restart: unless-stopped
+    ports:
+      - 8087:8087  # API
+    command: >
+      --master-host master --master-port 8086
+      --http-host 0.0.0.0 --http-port 8087
+      --log-path /var/log/gorse/server.log
+      --cache-path /var/lib/gorse/server_cache.data
+    volumes:
+      - gorse_log:/var/log/gorse
+      - server_data:/var/lib/gorse
+    depends_on:
+      - master
+    deploy:
+      replicas: 3  # Scale servers
+
+volumes:
+  mysql_data:
+  gorse_log:
+  master_data:
+  worker_data:
+  server_data:
+  blob_data:
+```
+
+### Alternative Database Options
+
+<CodeGroup>
+
+```yaml PostgreSQL
+postgres:
+  image: postgres:15
+  restart: unless-stopped
+  ports:
+    - 5432:5432
+  environment:
+    POSTGRES_DB: gorse
+    POSTGRES_USER: gorse
+    POSTGRES_PASSWORD: gorse_pass
+  volumes:
+    - postgres_data:/var/lib/postgresql/data
+
+# Use in master/gorse environment:
+GORSE_DATA_STORE: postgres://gorse:gorse_pass@postgres:5432/gorse?sslmode=disable
+```
+
+```yaml MongoDB
+mongo:
+  image: mongo:6
+  restart: unless-stopped
+  ports:
+    - 27017:27017
+  environment:
+    MONGO_INITDB_DATABASE: gorse
+    MONGO_INITDB_ROOT_USERNAME: root
+    MONGO_INITDB_ROOT_PASSWORD: password
+  volumes:
+    - mongo_data:/data/db
+
+# Use in master/gorse environment:
+GORSE_DATA_STORE: mongodb://root:password@mongo:27017/gorse?authSource=admin&connect=direct
+GORSE_CACHE_STORE: mongodb://root:password@mongo:27017/gorse?authSource=admin&connect=direct
+```
+
+```yaml ClickHouse
+clickhouse:
+  image: clickhouse/clickhouse-server:23
+  restart: unless-stopped
+  ports:
+    - 8123:8123
+    - 9000:9000
+  environment:
+    CLICKHOUSE_DB: gorse
+    CLICKHOUSE_USER: gorse
+    CLICKHOUSE_PASSWORD: gorse_pass
+  volumes:
+    - clickhouse_data:/var/lib/clickhouse
+
+# Use in master/gorse environment:
+GORSE_DATA_STORE: clickhouse://gorse:gorse_pass@clickhouse:8123/gorse
+```
+
+</CodeGroup>
+
+## Running with Docker Compose
+
+<Steps>
+
+<Step title="Create configuration file">
+
+Create `config/config.toml` with your settings. You can start with the minimal configuration:
+
+```toml config/config.toml
+[recommend.data_source]
+positive_feedback_types = ["star", "like", "purchase"]
+read_feedback_types = ["read", "view"]
+
+[recommend.collaborative]
+type = "mf"
+```
+
+Database connections are configured via environment variables in docker-compose.yml.
+
+</Step>
+
+<Step title="Start the services">
+
+```bash
+docker-compose up -d
+```
+
+View logs:
+```bash
+docker-compose logs -f
+```
+
+</Step>
+
+<Step title="Verify services are running">
+
+```bash
+# Check service status
+docker-compose ps
+
+# Test API health
+curl http://localhost:8088/api/health
+
+# Access dashboard
+open http://localhost:8088
+```
+
+</Step>
+
+</Steps>
+
+## Scaling Services
+
+### Scale workers and servers
+
+```bash
+# Scale workers to 4 instances
+docker-compose up -d --scale worker=4
+
+# Scale servers to 5 instances
+docker-compose up -d --scale server=5
+
+# Scale both
+docker-compose up -d --scale worker=4 --scale server=5
+```
+
+### Using docker-compose.override.yml
+
+Create `docker-compose.override.yml` for environment-specific settings:
+
+```yaml docker-compose.override.yml
+version: "3"
+services:
+  worker:
+    deploy:
+      replicas: 4
+    command: >
+      --master-host master --master-port 8086
+      --http-host 0.0.0.0 --http-port 8089
+      --jobs 8
+      --log-path /var/log/gorse/worker.log
+      --cache-path /var/lib/gorse/worker_cache.data
+
+  server:
+    deploy:
+      replicas: 5
+    environment:
+      - GORSE_SERVER_API_KEY=production_api_key
+```
+
+## Kubernetes Deployment
+
+### Using kubectl
+
+Create Kubernetes manifests:
+
+```yaml gorse-namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gorse
+```
+
+```yaml gorse-configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gorse-config
+  namespace: gorse
+data:
+  config.toml: |
+    [recommend.data_source]
+    positive_feedback_types = ["star", "like", "purchase"]
+    read_feedback_types = ["read", "view"]
+    
+    [recommend.collaborative]
+    type = "mf"
+    fit_period = "60m"
+```
+
+```yaml gorse-master.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gorse-master
+  namespace: gorse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gorse-master
+  template:
+    metadata:
+      labels:
+        app: gorse-master
+    spec:
+      containers:
+      - name: master
+        image: zhenghaoz/gorse-master:latest
+        ports:
+        - containerPort: 8086
+          name: grpc
+        - containerPort: 8088
+          name: http
+        env:
+        - name: GORSE_CACHE_STORE
+          value: "redis://redis:6379/0"
+        - name: GORSE_DATA_STORE
+          value: "mysql://gorse:gorse_pass@tcp(mysql:3306)/gorse"
+        args:
+        - "-c"
+        - "/etc/gorse/config.toml"
+        volumeMounts:
+        - name: config
+          mountPath: /etc/gorse
+        - name: data
+          mountPath: /var/lib/gorse
+      volumes:
+      - name: config
+        configMap:
+          name: gorse-config
+      - name: data
+        persistentVolumeClaim:
+          claimName: gorse-master-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gorse-master
+  namespace: gorse
+spec:
+  selector:
+    app: gorse-master
+  ports:
+  - name: grpc
+    port: 8086
+    targetPort: 8086
+  - name: http
+    port: 8088
+    targetPort: 8088
+  type: ClusterIP
+```
+
+```yaml gorse-worker.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gorse-worker
+  namespace: gorse
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: gorse-worker
+  template:
+    metadata:
+      labels:
+        app: gorse-worker
+    spec:
+      containers:
+      - name: worker
+        image: zhenghaoz/gorse-worker:latest
+        ports:
+        - containerPort: 8089
+          name: metrics
+        args:
+        - "--master-host"
+        - "gorse-master"
+        - "--master-port"
+        - "8086"
+        - "--http-host"
+        - "0.0.0.0"
+        - "--http-port"
+        - "8089"
+        - "--jobs"
+        - "4"
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
+```
+
+```yaml gorse-server.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gorse-server
+  namespace: gorse
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: gorse-server
+  template:
+    metadata:
+      labels:
+        app: gorse-server
+    spec:
+      containers:
+      - name: server
+        image: zhenghaoz/gorse-server:latest
+        ports:
+        - containerPort: 8087
+          name: api
+        args:
+        - "--master-host"
+        - "gorse-master"
+        - "--master-port"
+        - "8086"
+        - "--http-host"
+        - "0.0.0.0"
+        - "--http-port"
+        - "8087"
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gorse-server
+  namespace: gorse
+spec:
+  selector:
+    app: gorse-server
+  ports:
+  - port: 8087
+    targetPort: 8087
+  type: LoadBalancer
+```
+
+Deploy to Kubernetes:
+
+```bash
+kubectl apply -f gorse-namespace.yaml
+kubectl apply -f gorse-configmap.yaml
+kubectl apply -f gorse-master.yaml
+kubectl apply -f gorse-worker.yaml
+kubectl apply -f gorse-server.yaml
+```
+
+### Using Helm
+
+Install using Helm chart (if available):
+
+```bash
+helm repo add gorse https://charts.gorse.io
+helm repo update
+
+helm install gorse gorse/gorse \
+  --namespace gorse \
+  --create-namespace \
+  --set master.replicas=1 \
+  --set worker.replicas=3 \
+  --set server.replicas=3 \
+  --set mysql.enabled=true \
+  --set redis.enabled=true
+```
+
+## Environment Variables
+
+Key environment variables for configuration:
+
+| Variable | Description | Example |
+|----------|-------------|--------|
+| `GORSE_CACHE_STORE` | Cache database connection | `redis://redis:6379/0` |
+| `GORSE_DATA_STORE` | Data database connection | `mysql://user:pass@tcp(host:3306)/db` |
+| `GORSE_BLOB_URI` | Blob storage URI | `s3://bucket/path` |
+| `GORSE_MASTER_HOST` | Master hostname | `master` |
+| `GORSE_MASTER_PORT` | Master gRPC port | `8086` |
+| `GORSE_MASTER_JOBS` | Number of jobs | `8` |
+| `GORSE_DASHBOARD_USER_NAME` | Dashboard username | `admin` |
+| `GORSE_DASHBOARD_PASSWORD` | Dashboard password | `secret` |
+| `GORSE_SERVER_API_KEY` | API authentication key | `your-api-key` |
+
+## Persistent Storage
+
+### Docker Volumes
+
+For production, use named volumes or bind mounts:
+
+```yaml
+volumes:
+  mysql_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /data/gorse/mysql
+  
+  blob_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /data/gorse/models
+```
+
+### Kubernetes Persistent Volumes
+
+```yaml gorse-pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gorse-master-pvc
+  namespace: gorse
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Gi
+  storageClassName: standard
+```
+
+## Monitoring
+
+### Prometheus Integration
+
+Add Prometheus scrape configs:
+
+```yaml prometheus.yml
+scrape_configs:
+  - job_name: 'gorse-master'
+    static_configs:
+    - targets: ['gorse-master:8088']
+  
+  - job_name: 'gorse-worker'
+    static_configs:
+    - targets: ['gorse-worker:8089']
+  
+  - job_name: 'gorse-server'
+    static_configs:
+    - targets: ['gorse-server:8087']
+```
+
+### Grafana Dashboard
+
+Import the official Gorse Grafana dashboard or create custom dashboards monitoring:
+- Request rate and latency
+- Cache hit rate
+- Model training progress
+- Node health status
+
+## Health Checks
+
+### Docker Compose
+
+```yaml
+services:
+  gorse:
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+```
+
+### Kubernetes
+
+```yaml
+containers:
+- name: server
+  livenessProbe:
+    httpGet:
+      path: /api/health
+      port: 8087
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  readinessProbe:
+    httpGet:
+      path: /api/health
+      port: 8087
+    initialDelaySeconds: 10
+    periodSeconds: 5
+```
+
+## Best Practices
+
+1. **Use specific image tags** instead of `latest` in production
+2. **Set resource limits** for containers to prevent resource exhaustion
+3. **Use secrets** for sensitive data (passwords, API keys)
+4. **Enable persistent storage** for databases and model files
+5. **Configure health checks** for automatic recovery
+6. **Use environment-specific configs** via docker-compose.override.yml
+7. **Monitor resource usage** and scale based on metrics
+8. **Backup databases regularly** using volume snapshots or database-specific tools
+
+## Troubleshooting
+
+### Container logs
+
+```bash
+# Docker Compose
+docker-compose logs -f gorse
+docker-compose logs -f worker
+
+# Kubernetes
+kubectl logs -f deployment/gorse-master -n gorse
+kubectl logs -f deployment/gorse-worker -n gorse
+```
+
+### Container not starting
+
+```bash
+# Check container status
+docker-compose ps
+kubectl get pods -n gorse
+
+# Describe pod for events
+kubectl describe pod <pod-name> -n gorse
+
+# Check resource constraints
+docker stats
+kubectl top pods -n gorse
+```
+
+### Database connection issues
+
+1. Verify database is running and accessible
+2. Check environment variables are set correctly
+3. Test connection from container:
+   ```bash
+   docker-compose exec gorse sh
+   nc -zv mysql 3306
+   ```
+
+## Next Steps
+
+- [Configure advanced settings](/deployment/configuration)
+- [Set up monitoring](/operations/monitoring)
+- [Scale your deployment](/deployment/distributed)

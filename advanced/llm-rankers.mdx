@@ -1,0 +1,334 @@
+---
+title: LLM-Based Re-ranking
+description: Use large language models to re-rank recommendations with OpenAI-compatible APIs
+---
+
+## Overview
+
+Gorse supports LLM-based re-ranking to improve recommendation quality by leveraging large language models. The ranker takes candidate items from multiple recommenders and uses an LLM to re-score them based on user context and item content.
+
+## Configuration
+
+### Basic Setup
+
+Configure the LLM ranker in your `config.toml`:
+
+```toml
+[recommend.ranker]
+type = "llm"
+recommenders = ["collaborative", "item-to-item/similar", "latest"]
+cache_expire = "120h"
+
+# Query template (Jinja2 format)
+query_template = """User has interacted with:
+{% for item in feedback %}
+- {{ item.ItemId }}: {{ item.Labels.title }}
+{% endfor %}
+
+Find the most relevant items for this user.
+"""
+
+# Document template for each candidate item
+document_template = "{{ item.ItemId }}: {{ item.Labels.title }} - {{ item.Labels.description }}"
+
+# Reranker API configuration
+[recommend.ranker.reranker_api]
+auth_token = "${RERANKER_AUTH_TOKEN}"
+model = "jina-reranker-v2-base-multilingual"
+url = "https://api.jina.ai/v1/rerank"
+```
+
+### Environment Variables
+
+You can use environment variables for sensitive configuration:
+
+```bash
+export RERANKER_AUTH_TOKEN="your-api-key"
+export RERANKER_MODEL="jina-reranker-v2-base-multilingual"
+export RERANKER_URL="https://api.jina.ai/v1/rerank"
+```
+
+### Configuration Options
+
+<ParamField path="recommend.ranker.type" type="string" required>
+  Set to `"llm"` to enable LLM-based re-ranking
+</ParamField>
+
+<ParamField path="recommend.ranker.recommenders" type="array" required>
+  List of recommenders to combine. Items from these recommenders will be re-ranked by the LLM.
+</ParamField>
+
+<ParamField path="recommend.ranker.cache_expire" type="duration" default="120h">
+  How long to cache re-ranked results
+</ParamField>
+
+<ParamField path="recommend.ranker.query_template" type="string" required>
+  Jinja2 template for generating the query. Available variables:
+  - `user`: User object with UserId and Labels
+  - `feedback`: Array of FeedbackItem objects the user has interacted with
+</ParamField>
+
+<ParamField path="recommend.ranker.document_template" type="string" required>
+  Jinja2 template for formatting each candidate item. Available variables:
+  - `item`: Item object with ItemId, Categories, IsHidden, Labels, and Timestamp
+</ParamField>
+
+<ParamField path="recommend.ranker.reranker_api.auth_token" type="string" required>
+  API authentication token for the reranker service
+</ParamField>
+
+<ParamField path="recommend.ranker.reranker_api.model" type="string" required>
+  Model name to use for re-ranking (e.g., `"jina-reranker-v2-base-multilingual"`)
+</ParamField>
+
+<ParamField path="recommend.ranker.reranker_api.url" type="string" required>
+  API endpoint URL for the reranker service
+</ParamField>
+
+## Template Variables
+
+### Query Template
+
+The query template has access to:
+
+```python
+user = {
+  "UserId": "123",
+  "Labels": {
+    "age": "25",
+    "gender": "M",
+    "country": "US"
+  }
+}
+
+feedback = [
+  {
+    "FeedbackType": "click",
+    "ItemId": "item_1",
+    "Categories": ["electronics"],
+    "IsHidden": false,
+    "Labels": {
+      "title": "Laptop",
+      "price": "999"
+    }
+  }
+]
+```
+
+### Document Template
+
+The document template has access to:
+
+```python
+item = {
+  "ItemId": "item_123",
+  "Categories": ["books", "fiction"],
+  "IsHidden": false,
+  "Labels": {
+    "title": "The Great Novel",
+    "author": "Jane Doe",
+    "description": "A captivating story..."
+  },
+  "Timestamp": "2026-03-12T10:00:00Z"
+}
+```
+
+## Template Examples
+
+### E-commerce Example
+
+```toml
+query_template = """
+Customer profile:
+- Age group: {{ user.Labels.age_group }}
+- Interests: {{ user.Labels.interests }}
+
+Recent purchases:
+{% for item in feedback %}
+- {{ item.Labels.title }} ({{ item.Labels.category }})
+{% endfor %}
+
+Rank products by relevance to this customer.
+"""
+
+document_template = "{{ item.Labels.title }} - {{ item.Labels.brand }} - {{ item.Labels.category }} - ${{ item.Labels.price }}"
+```
+
+### Content Platform Example
+
+```toml
+query_template = """
+User viewing history:
+{% for item in feedback %}
+- {{ item.Labels.title }} ({{ item.Labels.genre }})
+{% endfor %}
+
+Find content that matches this user's taste.
+"""
+
+document_template = "{{ item.Labels.title }} by {{ item.Labels.author }} - {{ item.Labels.genre }} - {{ item.Labels.summary }}"
+```
+
+## Benchmarking
+
+Use the `gorse-cli bench-llm` command to evaluate LLM ranker performance:
+
+```bash
+gorse-cli bench-llm --config config.toml
+```
+
+### Options
+
+<ParamField path="--config" type="string" required>
+  Path to configuration file
+</ParamField>
+
+<ParamField path="--user-auc" type="boolean" default="false">
+  Export per-user AUC scores to CSV file
+</ParamField>
+
+<ParamField path="--jobs" type="integer">
+  Number of parallel jobs (defaults to number of CPUs)
+</ParamField>
+
+### Output
+
+The benchmark outputs a comparison table:
+
+```
++--------------------------------+--------+
+|             RANKER             |  GAUC  |
++--------------------------------+--------+
+| AFM                            | 0.7234 |
+| jina-reranker-v2-base          | 0.7891 |
++--------------------------------+--------+
+```
+
+**GAUC (Group AUC)**: Measures ranking quality across all users. Higher is better (max: 1.0).
+
+With `--user-auc`, the tool exports detailed per-user metrics to `{model_name}.csv`:
+
+```csv
+Feedback,Candidates,AUC
+5,20,0.8500
+12,35,0.7200
+8,25,0.8100
+```
+
+## API Compatibility
+
+Gorse's LLM ranker supports any reranker API that follows this interface:
+
+### Request Format
+
+```json
+{
+  "model": "jina-reranker-v2-base-multilingual",
+  "query": "User has interacted with: Book A, Book B...",
+  "documents": [
+    "Item 1: Title - Description",
+    "Item 2: Title - Description"
+  ]
+}
+```
+
+### Response Format
+
+```json
+{
+  "results": [
+    {
+      "index": 0,
+      "relevance_score": 0.95
+    },
+    {
+      "index": 1,
+      "relevance_score": 0.73
+    }
+  ]
+}
+```
+
+## Compatible Services
+
+### Jina AI Reranker
+
+```toml
+[recommend.ranker.reranker_api]
+url = "https://api.jina.ai/v1/rerank"
+auth_token = "${JINA_API_KEY}"
+model = "jina-reranker-v2-base-multilingual"
+```
+
+### Cohere Rerank
+
+```toml
+[recommend.ranker.reranker_api]
+url = "https://api.cohere.ai/v1/rerank"
+auth_token = "${COHERE_API_KEY}"
+model = "rerank-english-v2.0"
+```
+
+### Self-Hosted Solutions
+
+You can deploy your own reranker service using:
+- [Jina Embeddings](https://github.com/jina-ai/embeddings)
+- [BGE Reranker](https://huggingface.co/BAAI/bge-reranker-base)
+- Custom models with compatible API
+
+## Performance Considerations
+
+### Context Size
+
+Limit the number of feedback items in the query template to avoid token limits:
+
+```toml
+[recommend]
+context_size = 100  # Maximum feedback items to include
+```
+
+### Caching
+
+LLM re-ranking is expensive. Use appropriate cache expiration:
+
+```toml
+[recommend.ranker]
+cache_expire = "120h"  # Cache results for 5 days
+```
+
+### Rate Limiting
+
+Gorse automatically handles rate limiting and retries for throttled requests (HTTP 429, 504, 520).
+
+## Troubleshooting
+
+### High Latency
+
+1. **Increase cache expiration**: Reduce API calls by caching results longer
+2. **Reduce context size**: Limit feedback items in templates
+3. **Use faster models**: Choose models optimized for speed over accuracy
+
+### Low Quality Results
+
+1. **Improve templates**: Add more descriptive information in document templates
+2. **Increase context**: Include more feedback items (up to `context_size`)
+3. **Try different models**: Some models perform better on specific content types
+
+### API Errors
+
+Check logs for detailed error messages:
+
+```bash
+tail -f /var/log/gorse/master.log | grep "rerank"
+```
+
+Common issues:
+- Invalid API key: Check `auth_token` configuration
+- Model not found: Verify `model` name is supported by your provider
+- Rate limits: Gorse auto-retries, but you may need to upgrade your API plan
+
+## See Also
+
+- [Factorization Machine Ranker](/advanced/optimization#ranker-optimization)
+- [Embedding Models](/advanced/embedding-models)
+- [External Recommenders](/advanced/external-recommenders)

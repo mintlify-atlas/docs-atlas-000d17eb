@@ -1,0 +1,514 @@
+---
+title: External Recommenders
+description: Integrate custom recommendation scripts with JavaScript
+---
+
+## Overview
+
+External recommenders allow you to integrate custom recommendation logic written in JavaScript. This is useful for:
+
+- Integrating with external recommendation APIs
+- Implementing custom business rules
+- A/B testing experimental algorithms
+- Combining Gorse with other systems
+
+## Quick Start
+
+Define an external recommender in your configuration:
+
+```toml
+[[recommend.external]]
+name = "trending"
+script = """
+// Fetch trending items from external API
+const response = fetch('https://api.example.com/trending', {
+  method: 'GET',
+  headers: {
+    'Authorization': 'Bearer ' + env.API_KEY
+  }
+});
+
+// Parse JSON response
+const data = JSON.parse(response.body);
+
+// Return array of item IDs
+return data.items.map(item => item.id);
+"""
+```
+
+Use it in recommendations:
+
+```bash
+curl "http://localhost:8087/api/recommend/user_123?recommender=external/trending"
+```
+
+## Script Environment
+
+External scripts run in a QuickJS JavaScript engine with the following features:
+
+### Available Variables
+
+<ParamField path="user_id" type="string">
+  The ID of the user requesting recommendations
+</ParamField>
+
+<ParamField path="env" type="object">
+  Environment variables accessible as `env.VARIABLE_NAME`
+</ParamField>
+
+### Available Functions
+
+<ParamField path="fetch(url, options)" type="function">
+  Make HTTP requests (similar to browser Fetch API)
+</ParamField>
+
+### Return Value
+
+Scripts must return an array of item IDs (strings):
+
+```javascript
+// Valid returns
+return ["item_1", "item_2", "item_3"];
+
+// Also valid (will be parsed)
+return JSON.stringify(["item_1", "item_2", "item_3"]);
+```
+
+## Fetch API
+
+The `fetch()` function makes HTTP requests:
+
+### GET Request
+
+```javascript
+const response = fetch('https://api.example.com/recommendations');
+
+if (response.ok) {
+  const data = JSON.parse(response.body);
+  return data.items;
+}
+
+return [];
+```
+
+### POST Request
+
+```javascript
+const response = fetch('https://api.example.com/recommend', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + env.API_TOKEN
+  },
+  body: JSON.stringify({
+    user_id: user_id,
+    limit: 10
+  })
+});
+
+const data = JSON.parse(response.body);
+return data.recommendations.map(r => r.item_id);
+```
+
+### Response Object
+
+The response object has the following properties:
+
+```javascript
+response = {
+  ok: true,              // true if status 200-299
+  status: 200,           // HTTP status code
+  statusText: "OK",      // HTTP status message
+  body: "{...}",         // Response body as string
+  headers: {             // Response headers
+    "content-type": "application/json",
+    "x-ratelimit-remaining": "99"
+  }
+}
+```
+
+## Environment Variables
+
+Access environment variables through the `env` object:
+
+```bash
+# Set environment variables
+export RECOMMENDATION_API_URL="https://api.example.com"
+export RECOMMENDATION_API_KEY="secret-key-123"
+
+# Start Gorse
+gorse master --config config.toml
+```
+
+```javascript
+// Access in script
+const response = fetch(env.RECOMMENDATION_API_URL + '/recommend', {
+  headers: {
+    'Authorization': 'Bearer ' + env.RECOMMENDATION_API_KEY
+  }
+});
+```
+
+## Configuration
+
+<ParamField path="recommend.external[].name" type="string" required>
+  Name of the external recommender (used in API requests as `external/{name}`)
+</ParamField>
+
+<ParamField path="recommend.external[].script" type="string" required>
+  JavaScript code to execute. Must return an array of item IDs.
+</ParamField>
+
+## Examples
+
+### External API Integration
+
+```toml
+[[recommend.external]]
+name = "personalized_api"
+script = """
+const response = fetch('https://ml-api.example.com/v1/recommend', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-API-Key': env.ML_API_KEY
+  },
+  body: JSON.stringify({
+    user_id: user_id,
+    n: 20
+  })
+});
+
+if (!response.ok) {
+  return [];
+}
+
+const data = JSON.parse(response.body);
+return data.item_ids;
+"""
+```
+
+### Business Rules
+
+```toml
+[[recommend.external]]
+name = "premium_users"
+script = """
+// Fetch user profile
+const userResponse = fetch('https://api.example.com/users/' + user_id, {
+  headers: {'Authorization': 'Bearer ' + env.API_TOKEN}
+});
+
+const user = JSON.parse(userResponse.body);
+
+// Different recommendations for premium users
+const endpoint = user.is_premium 
+  ? '/recommendations/premium'
+  : '/recommendations/basic';
+
+const itemsResponse = fetch('https://api.example.com' + endpoint, {
+  headers: {'Authorization': 'Bearer ' + env.API_TOKEN}
+});
+
+const items = JSON.parse(itemsResponse.body);
+return items.map(item => item.id);
+"""
+```
+
+### Hybrid Recommendations
+
+```toml
+[[recommend.external]]
+name = "hybrid"
+script = """
+// Get recommendations from two sources
+const trendingResp = fetch('https://api.example.com/trending');
+const personalResp = fetch('https://api.example.com/personal/' + user_id);
+
+const trending = JSON.parse(trendingResp.body).items;
+const personal = JSON.parse(personalResp.body).items;
+
+// Interleave results: personal, trending, personal, trending...
+const result = [];
+for (let i = 0; i < Math.max(trending.length, personal.length); i++) {
+  if (i < personal.length) result.push(personal[i]);
+  if (i < trending.length) result.push(trending[i]);
+}
+
+return result.slice(0, 20);
+"""
+```
+
+### Feature Flags
+
+```toml
+[[recommend.external]]
+name = "experimental"
+script = """
+// Check feature flag service
+const flagResp = fetch('https://flags.example.com/check', {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({
+    flag: 'new_algorithm',
+    user_id: user_id
+  })
+});
+
+const flag = JSON.parse(flagResp.body);
+const endpoint = flag.enabled 
+  ? '/v2/recommendations'
+  : '/v1/recommendations';
+
+const recsResp = fetch('https://api.example.com' + endpoint + '/' + user_id);
+const recs = JSON.parse(recsResp.body);
+
+return recs.items;
+"""
+```
+
+### Database Query
+
+```toml
+[[recommend.external]]
+name = "recent_popular"
+script = """
+// Query database via API
+const response = fetch('https://db-api.example.com/query', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + env.DB_API_KEY
+  },
+  body: JSON.stringify({
+    query: `
+      SELECT item_id 
+      FROM interactions 
+      WHERE created_at > NOW() - INTERVAL '24 hours'
+      GROUP BY item_id 
+      ORDER BY COUNT(*) DESC 
+      LIMIT 20
+    `
+  })
+});
+
+const data = JSON.parse(response.body);
+return data.rows.map(row => row.item_id);
+"""
+```
+
+## Using External Recommenders
+
+### API Requests
+
+Request recommendations from an external recommender:
+
+```bash
+# Get recommendations
+curl "http://localhost:8087/api/recommend/user_123?recommender=external/trending&n=10"
+```
+
+Response:
+
+```json
+[
+  {"Id": "item_5", "Score": 1.0},
+  {"Id": "item_2", "Score": 0.9},
+  {"Id": "item_8", "Score": 0.8}
+]
+```
+
+### Combine with Other Recommenders
+
+Use external recommenders in the ranker:
+
+```toml
+[recommend.ranker]
+type = "fm"  # or "llm"
+recommenders = [
+  "collaborative",
+  "external/trending",
+  "external/personalized_api"
+]
+```
+
+### Fallback Chain
+
+```toml
+[recommend.fallback]
+recommenders = [
+  "collaborative",
+  "external/backup_api",
+  "latest"
+]
+```
+
+## JavaScript Features
+
+### Supported
+
+- ES5 syntax
+- JSON parsing: `JSON.parse()`, `JSON.stringify()`
+- Array methods: `map()`, `filter()`, `slice()`, etc.
+- String manipulation
+- Math operations
+- Conditional logic
+
+### Not Supported
+
+- `async`/`await` (use synchronous `fetch()`)
+- `Promise`
+- `setTimeout`/`setInterval`
+- DOM APIs
+- Node.js modules (`require()`)
+- ES6+ features (arrow functions, destructuring, etc.)
+
+## Performance Considerations
+
+### Execution Time
+
+External scripts block recommendation requests. Keep scripts fast:
+
+- **Minimize API calls**: Combine requests when possible
+- **Use timeouts**: External APIs should respond quickly (&lt;1s)
+- **Cache results**: Store results in external service if possible
+
+### Memory Usage
+
+Each external recommender creates a JavaScript VM. Limit the number of external recommenders to avoid excessive memory usage.
+
+### Error Handling
+
+If a script throws an error or returns invalid data, Gorse returns an empty array:
+
+```javascript
+try {
+  const response = fetch('https://api.example.com/recommend');
+  
+  if (!response.ok) {
+    return [];  // Return empty on error
+  }
+  
+  const data = JSON.parse(response.body);
+  return data.items || [];
+} catch (e) {
+  return [];  // Return empty on exception
+}
+```
+
+## Debugging
+
+### Check Logs
+
+External recommender errors appear in master logs:
+
+```bash
+tail -f /var/log/gorse/master.log | grep "external"
+```
+
+### Test Scripts Locally
+
+Use a JavaScript REPL to test script logic:
+
+```bash
+# Install QuickJS
+sudo apt-get install quickjs
+
+# Test script
+qjs test_script.js
+```
+
+### Response Inspection
+
+Log the full response for debugging:
+
+```javascript
+const response = fetch('https://api.example.com/recommend');
+
+// Log for debugging (appears in master logs)
+console.log('Status:', response.status);
+console.log('Body:', response.body);
+
+const data = JSON.parse(response.body);
+return data.items;
+```
+
+## Security Considerations
+
+### Credential Management
+
+**Never hardcode credentials** in scripts:
+
+```javascript
+// ❌ BAD: Hardcoded key
+const response = fetch('https://api.example.com', {
+  headers: {'Authorization': 'Bearer secret-key-123'}
+});
+
+// ✅ GOOD: Use environment variable
+const response = fetch('https://api.example.com', {
+  headers: {'Authorization': 'Bearer ' + env.API_KEY}
+});
+```
+
+### Input Validation
+
+Validate `user_id` if using it in URLs:
+
+```javascript
+// Basic validation
+if (!user_id || user_id.includes('/')) {
+  return [];
+}
+
+const response = fetch('https://api.example.com/users/' + user_id);
+```
+
+### Network Access
+
+External scripts can make arbitrary HTTP requests. Only grant access to trusted script authors.
+
+## Troubleshooting
+
+### Empty Results
+
+**Issue**: Recommender returns no items
+
+**Solutions**:
+1. Check logs for JavaScript errors
+2. Verify external API is responding
+3. Test script with `qjs` locally
+4. Add error handling and logging
+
+### Slow Performance
+
+**Issue**: Recommendations take too long
+
+**Solutions**:
+1. Reduce number of API calls in script
+2. Use faster external APIs
+3. Implement caching in external service
+4. Switch to native Gorse recommender if possible
+
+### Script Errors
+
+**Error**: "script must return string or object"
+
+**Solution**: Ensure script returns an array:
+
+```javascript
+// ✅ Correct
+return ["item_1", "item_2"];
+
+// ✅ Also correct
+return JSON.stringify(["item_1", "item_2"]);
+
+// ❌ Wrong
+return {items: ["item_1", "item_2"]};
+```
+
+## See Also
+
+- [Recommender Configuration](/deployment/configuration)
+- [LLM-Based Re-ranking](/advanced/llm-rankers)
+- [Optimization](/advanced/optimization)

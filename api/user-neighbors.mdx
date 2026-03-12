@@ -1,0 +1,342 @@
+---
+title: 'Get Similar Users'
+description: 'Find users similar to a given user'
+---
+
+## Get User Neighbors
+
+Retrieve users that are similar to a specific user based on their interaction patterns.
+
+<CodeGroup>
+
+```bash cURL
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/user/user123/neighbors/?n=10"
+```
+
+```python Python
+import requests
+
+response = requests.get(
+    "http://localhost:8087/api/user/user123/neighbors/",
+    params={"n": 10},
+    headers={"X-API-Key": "your_api_key"}
+)
+
+similar_users = response.json()
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+GET /api/user/{user-id}/neighbors/
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID to find neighbors for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of similar users to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "user456",
+    "Score": 0.87
+  },
+  {
+    "Id": "user789",
+    "Score": 0.74
+  },
+  {
+    "Id": "user321",
+    "Score": 0.65
+  }
+]
+```
+
+<ResponseField name="Id" type="string">
+  ID of the similar user
+</ResponseField>
+
+<ResponseField name="Score" type="number">
+  Similarity score (higher means more similar). Scores range from 0 to 1.
+</ResponseField>
+
+## How User Similarity Works
+
+Gorse computes user similarity using the first configured user-to-user recommendation method. Users are considered similar based on:
+
+- **Shared Interactions**: Users who interact with similar items
+- **Behavior Patterns**: Similar timing, frequency, and types of interactions
+- **Preference Alignment**: Similar ratings, likes, and dislikes
+- **User Features**: Similar labels, demographics, or other metadata
+
+### Configuration
+
+User neighbors use the first user-to-user configuration:
+
+```toml
+[[recommend.user_to_user]]
+name = "similar"
+metric = "collaborative_filtering"
+```
+
+<Note>
+If no user-to-user recommendation is configured, this endpoint will return a 404 error.
+</Note>
+
+## Pagination
+
+Retrieve more results using offset:
+
+```bash
+# First page (users 0-9)
+curl "http://localhost:8087/api/user/user123/neighbors/?n=10&offset=0"
+
+# Second page (users 10-19)
+curl "http://localhost:8087/api/user/user123/neighbors/?n=10&offset=10"
+
+# Third page (users 20-29)
+curl "http://localhost:8087/api/user/user123/neighbors/?n=10&offset=20"
+```
+
+## Use Cases
+
+### Social Features
+
+Suggest users to follow based on similar interests:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/user/user123/neighbors/?n=20"
+```
+
+### User Segmentation
+
+Identify user cohorts with similar behavior:
+
+```python
+import requests
+
+headers = {"X-API-Key": "your_api_key"}
+
+# Get similar users
+similar_users = requests.get(
+    "http://localhost:8087/api/user/user123/neighbors/",
+    params={"n": 50},
+    headers=headers
+).json()
+
+# Extract user IDs for segmentation
+user_segment = [user["Id"] for user in similar_users]
+```
+
+### Community Building
+
+Create user groups based on shared preferences:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/user/user123/neighbors/?n=15"
+```
+
+### A/B Testing
+
+Identify similar users for control groups:
+
+```python
+import requests
+import random
+
+headers = {"X-API-Key": "your_api_key"}
+
+# Get similar users
+similar = requests.get(
+    "http://localhost:8087/api/user/user123/neighbors/",
+    params={"n": 100},
+    headers=headers
+).json()
+
+# Split into test and control groups
+test_group = random.sample(similar, 50)
+control_group = [u for u in similar if u not in test_group]
+```
+
+### Lookalike Audiences
+
+Find users similar to high-value customers:
+
+```bash
+# Find users similar to a premium customer
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/user/premium_user_123/neighbors/?n=100"
+```
+
+### Collaborative Filtering Enhancement
+
+Use similar users to improve recommendations:
+
+```python
+import requests
+
+headers = {"X-API-Key": "your_api_key"}
+
+# Get similar users
+similar_users = requests.get(
+    "http://localhost:8087/api/user/user123/neighbors/",
+    params={"n": 10},
+    headers=headers
+).json()
+
+# Get items that similar users liked
+for user in similar_users:
+    feedback = requests.get(
+        f"http://localhost:8087/api/user/{user['Id']}/feedback/like",
+        headers=headers
+    ).json()
+    
+    # Process feedback for recommendations
+    for f in feedback:
+        print(f"Similar user {user['Id']} liked {f['ItemId']}")
+```
+
+## Response Headers
+
+The API includes a `Last-Modified` header indicating when user neighbors were last updated:
+
+```
+Last-Modified: Mon, 15 Jan 2024 10:30:00 GMT
+```
+
+Use this for caching strategies in your application.
+
+## Error Responses
+
+### 404 Not Found - User Not Found
+
+```json
+{
+  "error": "user not found"
+}
+```
+
+Returned when the specified user ID doesn't exist in the database.
+
+### 404 Not Found - Feature Disabled
+
+```json
+{
+  "error": "user-to-user recommendation is not enabled"
+}
+```
+
+Returned when no user-to-user recommendation is configured.
+
+## Performance Considerations
+
+- User neighbors are **pre-computed offline** by the master node
+- Results are **cached** for fast retrieval
+- Updated periodically based on your configuration
+- No real-time computation overhead
+
+## Privacy Considerations
+
+<Warning>
+Be mindful of privacy when exposing similar user information:
+- Consider anonymizing user IDs in client-facing features
+- Respect user privacy settings and opt-outs
+- Comply with GDPR, CCPA, and other privacy regulations
+- Don't expose sensitive user information through this API
+</Warning>
+
+### Best Practices
+
+1. **Use server-side**: Don't expose user neighbor data directly to clients
+2. **Aggregate data**: Use similar users for aggregate insights, not individual profiling
+3. **Respect consent**: Only use for purposes users have consented to
+4. **Anonymize**: If showing similar users in UI, use anonymized identifiers
+
+## Combining with Recommendations
+
+Use user neighbors to enhance recommendations:
+
+```python
+import requests
+
+headers = {"X-API-Key": "your_api_key"}
+
+def get_enhanced_recommendations(user_id, n=10):
+    # Get direct recommendations
+    direct = requests.get(
+        f"http://localhost:8087/api/recommend/{user_id}",
+        params={"n": n},
+        headers=headers
+    ).json()
+    
+    # Get similar users
+    similar_users = requests.get(
+        f"http://localhost:8087/api/user/{user_id}/neighbors/",
+        params={"n": 5},
+        headers=headers
+    ).json()
+    
+    # Get recommendations for similar users
+    similar_recs = []
+    for user in similar_users[:3]:
+        recs = requests.get(
+            f"http://localhost:8087/api/recommend/{user['Id']}",
+            params={"n": 5},
+            headers=headers
+        ).json()
+        similar_recs.extend(recs)
+    
+    # Combine and deduplicate
+    all_recs = direct + similar_recs
+    unique_recs = list(dict.fromkeys(all_recs))
+    
+    return unique_recs[:n]
+
+recommendations = get_enhanced_recommendations("user123", n=20)
+```
+
+## User Similarity Metrics
+
+The similarity score reflects how closely users' preferences align:
+
+- **0.9 - 1.0**: Very similar users (almost identical preferences)
+- **0.7 - 0.9**: Highly similar users (strong preference overlap)
+- **0.5 - 0.7**: Moderately similar users (some shared interests)
+- **0.3 - 0.5**: Somewhat similar users (limited overlap)
+- **0.0 - 0.3**: Different users (minimal similarity)
+
+Use score thresholds to filter results:
+
+```python
+import requests
+
+response = requests.get(
+    "http://localhost:8087/api/user/user123/neighbors/",
+    params={"n": 50},
+    headers={"X-API-Key": "your_api_key"}
+)
+
+similar_users = response.json()
+
+# Only users with high similarity
+high_similarity = [u for u in similar_users if u["Score"] >= 0.7]
+```

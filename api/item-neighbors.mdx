@@ -1,0 +1,274 @@
+---
+title: 'Get Similar Items'
+description: 'Find items similar to a given item'
+---
+
+## Get Item Neighbors
+
+Retrieve items that are similar to a specific item based on collaborative filtering.
+
+<CodeGroup>
+
+```bash cURL
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?n=10"
+```
+
+```python Python
+import requests
+
+response = requests.get(
+    "http://localhost:8087/api/item/item123/neighbors/",
+    params={"n": 10},
+    headers={"X-API-Key": "your_api_key"}
+)
+
+similar_items = response.json()
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+GET /api/item/{item-id}/neighbors/
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID to find neighbors for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of similar items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter results by category. Returns only similar items in the specified category.
+</ParamField>
+
+<ParamField query="user-id" type="string">
+  Remove items already seen by this user from the results
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item456",
+    "Score": 0.89
+  },
+  {
+    "Id": "item789",
+    "Score": 0.76
+  },
+  {
+    "Id": "item321",
+    "Score": 0.68
+  }
+]
+```
+
+<ResponseField name="Id" type="string">
+  ID of the similar item
+</ResponseField>
+
+<ResponseField name="Score" type="number">
+  Similarity score (higher means more similar). Scores range from 0 to 1.
+</ResponseField>
+
+## How Item Similarity Works
+
+Gorse computes item similarity using the first configured item-to-item recommendation method. The similarity is based on:
+
+- **Collaborative Filtering**: Items that users interact with together are considered similar
+- **User Behavior Patterns**: Items that appear in similar user interaction patterns
+- **Shared Context**: Items that share categories, labels, or other metadata
+
+### Configuration
+
+Item neighbors use the first item-to-item configuration:
+
+```toml
+[[recommend.item_to_item]]
+name = "similar"
+metric = "collaborative_filtering"
+```
+
+<Note>
+If no item-to-item recommendation is configured, this endpoint will return a 404 error.
+</Note>
+
+## Category Filtering
+
+Filter similar items by category:
+
+```bash
+# Get similar electronics items
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?category=electronics&n=10"
+```
+
+This is useful for:
+- Showing similar items within the same department
+- Cross-selling within a category
+- Maintaining category consistency in recommendations
+
+## Exclude User's Read Items
+
+Exclude items a user has already interacted with:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?user-id=user456&n=10"
+```
+
+This prevents showing items the user has already:
+- Purchased
+- Viewed
+- Rated
+- Added to cart
+
+Based on the configured positive feedback types.
+
+## Pagination
+
+Retrieve more results using offset:
+
+```bash
+# First page (items 0-9)
+curl "http://localhost:8087/api/item/item123/neighbors/?n=10&offset=0"
+
+# Second page (items 10-19)
+curl "http://localhost:8087/api/item/item123/neighbors/?n=10&offset=10"
+
+# Third page (items 20-29)
+curl "http://localhost:8087/api/item/item123/neighbors/?n=10&offset=20"
+```
+
+## Use Cases
+
+### Product Detail Pages
+
+Show "Customers who viewed this also viewed" recommendations:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?n=6"
+```
+
+### Similar Items Widget
+
+Create a "Similar Items" section:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?n=12&category=smartphones"
+```
+
+### Related Products
+
+Show related products excluding what the user already owns:
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/item123/neighbors/?n=8&user-id=user456"
+```
+
+### Cross-Sell Recommendations
+
+Recommend complementary products in the shopping cart:
+
+```bash
+# For each item in cart, get similar items
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item/laptop123/neighbors/?n=5&category=accessories"
+```
+
+## Response Headers
+
+The API includes a `Last-Modified` header indicating when the item neighbors were last updated:
+
+```
+Last-Modified: Mon, 15 Jan 2024 10:30:00 GMT
+```
+
+Use this for caching strategies in your application.
+
+## Error Responses
+
+### 404 Not Found - Item Not Found
+
+```json
+{
+  "error": "item not found"
+}
+```
+
+Returned when the specified item ID doesn't exist in the database.
+
+### 404 Not Found - Feature Disabled
+
+```json
+{
+  "error": "item-to-item recommendation is not enabled"
+}
+```
+
+Returned when no item-to-item recommendation is configured.
+
+## Performance Considerations
+
+- Item neighbors are **pre-computed offline** by the master node
+- Results are **cached** for fast retrieval
+- Updated periodically based on your configuration
+- No real-time computation overhead
+
+## Deprecated Endpoint
+
+The following endpoint is deprecated but still supported:
+
+```
+GET /api/item/{item-id}/neighbors/{category}
+```
+
+Use the query parameter version instead:
+
+```
+GET /api/item/{item-id}/neighbors/?category={category}
+```
+
+## Combining with Other APIs
+
+Mix item neighbors with other recommendation types:
+
+```python
+import requests
+
+headers = {"X-API-Key": "your_api_key"}
+
+# Get item neighbors
+neighbors = requests.get(
+    f"http://localhost:8087/api/item/item123/neighbors/",
+    params={"n": 5},
+    headers=headers
+).json()
+
+# Get personalized recommendations
+recommendations = requests.get(
+    f"http://localhost:8087/api/recommend/user456",
+    params={"n": 5},
+    headers=headers
+).json()
+
+# Combine both for a diverse result set
+all_items = neighbors + recommendations
+```

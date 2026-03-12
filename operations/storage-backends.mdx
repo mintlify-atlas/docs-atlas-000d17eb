@@ -1,0 +1,564 @@
+---
+title: Storage Backends
+description: Configure MySQL, PostgreSQL, MongoDB, ClickHouse, and Redis storage backends
+---
+
+Gorse uses two types of storage: **data store** for persistent data (users, items, feedback) and **cache store** for temporary data (recommendations, neighbors, metrics).
+
+## Configuration Overview
+
+```toml config.toml
+[database]
+data_store = "mysql://user:password@tcp(localhost:3306)/gorse"
+cache_store = "redis://localhost:6379/0"
+
+# Optional: Set table prefixes
+table_prefix = "gorse_"
+# Or set separately:
+data_table_prefix = "prod_data_"
+cache_table_prefix = "prod_cache_"
+```
+
+Environment variables:
+
+```bash
+export GORSE_DATA_STORE="mysql://user:password@tcp(localhost:3306)/gorse"
+export GORSE_CACHE_STORE="redis://localhost:6379/0"
+```
+
+## Supported Backends
+
+### Data Store Options
+
+- **MySQL** - Production recommended
+- **PostgreSQL** - Production recommended
+- **MongoDB** - Production recommended
+- **ClickHouse** - Analytics workloads
+- **SQLite** - Development only
+
+### Cache Store Options
+
+- **Redis** - Production recommended (standalone or cluster)
+- **MongoDB** - If already using MongoDB
+- **MySQL** - If already using MySQL
+- **PostgreSQL** - If already using PostgreSQL
+- **SQLite** - Development only
+
+## MySQL
+
+### Connection String Format
+
+```
+mysql://[user[:password]@][tcp(host:port)]/database[?param=value]
+```
+
+### Basic Configuration
+
+```toml config.toml
+[database]
+data_store = "mysql://gorse:password@tcp(localhost:3306)/gorse?parseTime=true"
+
+[database.mysql]
+isolation_level = "READ-UNCOMMITTED"
+max_open_conns = 100
+max_idle_conns = 10
+conn_max_lifetime = "1h"
+```
+
+### SSL/TLS Configuration
+
+```toml config.toml
+[database]
+data_store = "mysql://user:password@tcp(host:3306)/gorse?tls=custom"
+```
+
+Register custom TLS config in your application or use built-in options:
+
+- `tls=true` - Use default TLS
+- `tls=skip-verify` - Skip certificate verification (not recommended)
+- `tls=preferred` - Use TLS if available
+
+### Connection Parameters
+
+Common parameters automatically added by Gorse:
+
+- `parseTime=true` - Parse DATE and DATETIME to time.Time
+- `sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'`
+- Transaction isolation level based on config
+
+(`storage/data/sql.go:58-64`)
+
+### Isolation Levels
+
+Supported values (`config/config.go:85`):
+
+- `READ-UNCOMMITTED` - Default, best performance
+- `READ-COMMITTED`
+- `REPEATABLE-READ`
+- `SERIALIZABLE`
+
+<Note>
+Gorse automatically detects whether your MySQL version uses `transaction_isolation` or `tx_isolation` variable (`storage/scheme.go:121-138`).
+</Note>
+
+### Production Example
+
+```toml config.toml
+[database]
+data_store = "mysql://gorse:secure_password@tcp(mysql-primary.example.com:3306)/gorse_production?tls=true&charset=utf8mb4"
+
+[database.mysql]
+isolation_level = "READ-COMMITTED"
+max_open_conns = 200
+max_idle_conns = 50
+conn_max_lifetime = "30m"
+```
+
+## PostgreSQL
+
+### Connection String Format
+
+```
+postgres://[user[:password]@][host][:port]/database[?param=value]
+postgresql://[user[:password]@][host][:port]/database[?param=value]
+```
+
+Both `postgres://` and `postgresql://` prefixes are supported (`storage/scheme.go:76-77`).
+
+### Basic Configuration
+
+```toml config.toml
+[database]
+data_store = "postgres://gorse:password@localhost:5432/gorse?sslmode=disable"
+
+[database.postgres]
+max_open_conns = 64
+max_idle_conns = 64  
+conn_max_lifetime = "1m"
+```
+
+Defaults (`config/config.go:451-455`):
+
+- `max_open_conns`: 64
+- `max_idle_conns`: 64
+- `conn_max_lifetime`: 1 minute
+
+### SSL/TLS Modes
+
+```toml
+# Disable SSL (development only)
+data_store = "postgres://user:pass@host/db?sslmode=disable"
+
+# Require SSL
+data_store = "postgres://user:pass@host/db?sslmode=require"
+
+# Verify CA
+data_store = "postgres://user:pass@host/db?sslmode=verify-ca&sslrootcert=/path/to/ca.crt"
+
+# Verify full (hostname + CA)
+data_store = "postgres://user:pass@host/db?sslmode=verify-full&sslrootcert=/path/to/ca.crt"
+```
+
+### Client Certificates
+
+```toml
+data_store = "postgres://user@host/db?sslmode=require&sslcert=/path/to/client-cert.pem&sslkey=/path/to/client-key.pem&sslrootcert=/path/to/ca.crt"
+```
+
+### Production Example
+
+```toml config.toml
+[database]
+data_store = "postgres://gorse:secure_password@postgres.example.com:5432/gorse_production?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca.crt&pool_max_conns=100"
+
+[database.postgres]
+max_open_conns = 100
+max_idle_conns = 25
+conn_max_lifetime = "5m"
+```
+
+## MongoDB
+
+### Connection String Format
+
+```
+mongodb://[user:password@]host[:port][,host[:port]...][/database][?options]
+mongodb+srv://[user:password@]host[/database][?options]
+```
+
+Both standard (`mongodb://`) and DNS seedlist (`mongodb+srv://`) formats are supported (`storage/scheme.go:74-75`).
+
+### Basic Configuration
+
+```toml config.toml
+[database]
+data_store = "mongodb://localhost:27017/gorse"
+cache_store = "mongodb://localhost:27017/gorse_cache"
+```
+
+### Authenticated Connection
+
+```toml config.toml
+[database]
+data_store = "mongodb://gorse:password@localhost:27017/gorse?authSource=admin"
+```
+
+### Replica Set
+
+```toml config.toml
+[database]
+data_store = "mongodb://gorse:password@mongo1:27017,mongo2:27017,mongo3:27017/gorse?replicaSet=rs0&authSource=admin"
+```
+
+### MongoDB Atlas (SRV)
+
+```toml config.toml
+[database]
+data_store = "mongodb+srv://username:password@cluster0.example.mongodb.net/gorse?retryWrites=true&w=majority"
+```
+
+### SSL/TLS Configuration
+
+```toml
+# Enable TLS
+data_store = "mongodb://host:27017/gorse?tls=true"
+
+# With certificate verification
+data_store = "mongodb://host:27017/gorse?tls=true&tlsCAFile=/path/to/ca.pem&tlsCertificateKeyFile=/path/to/client.pem"
+
+# Skip verification (not recommended)
+data_store = "mongodb://host:27017/gorse?tls=true&tlsInsecure=true"
+```
+
+### Common Options
+
+- `authSource=admin` - Authentication database
+- `replicaSet=rs0` - Replica set name
+- `w=majority` - Write concern
+- `retryWrites=true` - Retry failed writes
+- `maxPoolSize=100` - Connection pool size
+- `minPoolSize=10` - Minimum pool size
+
+### Collections Created
+
+Gorse creates the following collections in MongoDB (`storage/data/mongodb.go:114-148`):
+
+- `{prefix}users` - User data
+- `{prefix}items` - Item data  
+- `{prefix}feedback` - Feedback data
+
+Indexes are automatically created on:
+- `userid` (unique)
+- `itemid` (unique)
+- `feedbackkey` (unique)
+- `feedbackkey.userid`
+- `feedbackkey.itemid`
+- `timestamp`
+
+## ClickHouse
+
+### Connection String Format
+
+```
+clickhouse://[user[:password]@]host[:port]/database
+chhttp://host[:port]/database[?param=value]
+chhttps://host[:port]/database[?param=value]
+```
+
+(`storage/scheme.go:78-80`)
+
+### Basic Configuration
+
+```toml config.toml
+[database]
+data_store = "clickhouse://default:@localhost:9000/gorse"
+```
+
+### HTTP/HTTPS Interface
+
+```toml config.toml
+# HTTP (port 8123)
+data_store = "chhttp://localhost:8123/gorse"
+
+# HTTPS
+data_store = "chhttps://clickhouse.example.com:8443/gorse?secure=true"
+```
+
+ClickHouse is optimized for analytical queries and large-scale data (`storage/data/sql.go:102-128`).
+
+<Warning>
+ClickHouse is best suited for read-heavy analytical workloads. For transactional workloads, use MySQL or PostgreSQL.
+</Warning>
+
+## Redis
+
+### Connection String Format
+
+```
+redis://[user:password@]host[:port][/database]
+rediss://[user:password@]host[:port][/database]  # TLS
+redis+cluster://[user:password@]host[:port]
+rediss+cluster://[user:password@]host[:port]  # TLS
+```
+
+(`storage/scheme.go:82-85`)
+
+### Basic Configuration
+
+```toml config.toml
+[database]
+cache_store = "redis://localhost:6379/0"
+
+[database.redis]
+max_search_results = 10000
+```
+
+Default `max_search_results`: 10000 (`config/config.go:456-458`)
+
+### Password Authentication
+
+```toml config.toml
+[database]
+cache_store = "redis://:password@localhost:6379/0"
+# or
+cache_store = "redis://default:password@localhost:6379/0"
+```
+
+### TLS/SSL
+
+```toml config.toml
+[database]
+# Use rediss:// scheme for TLS
+cache_store = "rediss://:password@redis.example.com:6380/0"
+```
+
+### Redis Cluster
+
+```toml config.toml
+[database]
+cache_store = "redis+cluster://:password@node1:6379,node2:6379,node3:6379"
+
+# With TLS
+cache_store = "rediss+cluster://:password@node1:6380,node2:6380,node3:6380"
+```
+
+### Redis Configuration
+
+Gorse uses Redis protocol 2 and enables OpenTelemetry tracing (`storage/cache/redis.go:38-75`).
+
+### Redis Data Structures
+
+Gorse uses the following Redis data structures:
+
+- **Hashes**: Document storage with search index
+- **Sorted Sets**: Message queues with timestamps
+- **Strings**: Key-value metadata
+- **Time Series**: Metrics data (requires RedisTimeSeries module)
+
+Search indices are created using RediSearch for efficient document queries (`storage/cache/redis.go:96-121`).
+
+## SQLite
+
+<Warning>
+SQLite is for development and testing only. Do not use in production.
+</Warning>
+
+### Connection String Format
+
+```
+sqlite://path/to/database.db
+```
+
+### Configuration
+
+```toml config.toml
+[database]
+data_store = "sqlite:///var/lib/gorse/data.db"
+cache_store = "sqlite:///var/lib/gorse/cache.db"
+```
+
+Gorse automatically appends these pragmas (`storage/data/sql.go:133-137`):
+
+- `_pragma=busy_timeout(10000)` - 10 second busy timeout
+- `_pragma=journal_mode(wal)` - Write-Ahead Logging mode
+
+## Performance Tuning
+
+### Connection Pooling
+
+<Tabs>
+  <Tab title="MySQL">
+    ```toml
+    [database.mysql]
+    max_open_conns = 200      # Maximum open connections
+    max_idle_conns = 50       # Keep idle connections ready
+    conn_max_lifetime = "30m" # Recycle connections after 30 min
+    ```
+    
+    Guidelines:
+    - `max_open_conns`: 2-3x expected concurrent queries
+    - `max_idle_conns`: 20-30% of max_open_conns
+    - `conn_max_lifetime`: Balance between connection reuse and freshness
+  </Tab>
+  
+  <Tab title="PostgreSQL">
+    ```toml
+    [database.postgres]
+    max_open_conns = 100      # Maximum open connections  
+    max_idle_conns = 25       # Idle connection pool
+    conn_max_lifetime = "5m"  # Connection lifetime
+    ```
+    
+    PostgreSQL typically needs fewer connections than MySQL.
+  </Tab>
+  
+  <Tab title="Redis">
+    ```toml
+    [database.redis]
+    max_search_results = 10000  # Maximum results from search queries
+    ```
+    
+    Increase for large recommendation sets, decrease to save memory.
+  </Tab>
+</Tabs>
+
+### Table Prefixes
+
+Use table prefixes to run multiple Gorse instances on the same database:
+
+```toml config.toml
+[database]
+data_store = "mysql://localhost:3306/shared_db"
+cache_store = "redis://localhost:6379/0"
+
+# Global prefix (applies to both)
+table_prefix = "gorse_prod_"
+
+# Or separate prefixes
+data_table_prefix = "prod_data_"
+cache_table_prefix = "prod_cache_"
+```
+
+(`config/config.go:76-78`, `config/config.go:738-743`)
+
+## Backup and Recovery
+
+### MySQL Backup
+
+```bash
+# Dump database
+mysqldump -u gorse -p --single-transaction gorse > backup.sql
+
+# Restore
+mysql -u gorse -p gorse < backup.sql
+```
+
+### PostgreSQL Backup
+
+```bash
+# Dump database
+pg_dump -U gorse -Fc gorse > backup.dump
+
+# Restore  
+pg_restore -U gorse -d gorse backup.dump
+```
+
+### MongoDB Backup
+
+```bash
+# Dump database
+mongodump --uri="mongodb://user:pass@host:27017/gorse" --out=/backup/
+
+# Restore
+mongorestore --uri="mongodb://user:pass@host:27017/gorse" /backup/gorse/
+```
+
+### Redis Backup
+
+Redis cache data is ephemeral. For persistence:
+
+```bash
+# Enable RDB snapshots in redis.conf
+save 900 1
+save 300 10
+save 60 10000
+
+# Or use AOF
+appendonly yes
+appendfilename "appendonly.aof"
+```
+
+### Gorse Dump/Restore
+
+Gorse provides built-in dump/restore:
+
+```bash
+# Dump all data
+curl http://localhost:8088/api/dump > gorse-backup.json
+
+# Restore
+curl -X POST -H "Content-Type: application/json" \
+  -d @gorse-backup.json \
+  http://localhost:8088/api/restore
+```
+
+## Troubleshooting
+
+### Connection Errors
+
+Test database connectivity:
+
+```bash
+# MySQL
+mysql -h host -u user -p -e "SELECT 1"
+
+# PostgreSQL  
+psql -h host -U user -d postgres -c "SELECT 1"
+
+# MongoDB
+mongosh "mongodb://user:pass@host:27017/test" --eval "db.runCommand({ping: 1})"
+
+# Redis
+redis-cli -h host -p 6379 PING
+```
+
+### Performance Issues
+
+1. **Enable slow query logs**:
+   - MySQL: Set `slow_query_log=1` and `long_query_time=1`
+   - PostgreSQL: Set `log_min_duration_statement=1000`
+
+2. **Monitor connection pool**:
+   ```promql
+   go_sql_connections_open{database="gorse"}
+   go_sql_connections_idle{database="gorse"}
+   ```
+
+3. **Check table sizes**:
+   ```sql
+   -- MySQL
+   SELECT table_name, table_rows, 
+          ROUND(data_length/1024/1024, 2) AS 'Size (MB)'
+   FROM information_schema.tables 
+   WHERE table_schema = 'gorse';
+   
+   -- PostgreSQL
+   SELECT schemaname, tablename,
+          pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename))
+   FROM pg_tables 
+   WHERE schemaname = 'public';
+   ```
+
+### Migration Between Backends
+
+Use the dump/restore API to migrate:
+
+```bash
+# Export from old instance
+curl http://old-instance:8088/api/dump > data.json
+
+# Import to new instance (with new database config)
+curl -X POST -H "Content-Type: application/json" \
+  -d @data.json \
+  http://new-instance:8088/api/restore
+```

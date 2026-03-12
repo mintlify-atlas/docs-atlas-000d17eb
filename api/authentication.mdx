@@ -1,0 +1,141 @@
+---
+title: 'Authentication'
+description: 'Authenticate API requests using API keys'
+---
+
+## API Key Authentication
+
+Gorse uses API key authentication to secure API endpoints. All API requests (except health check endpoints) require a valid API key.
+
+## Setting the API Key
+
+Configure the API key in your Gorse configuration file:
+
+```toml
+[server]
+api_key = "your_secret_api_key"
+```
+
+If no API key is configured, all endpoints are accessible without authentication.
+
+## Making Authenticated Requests
+
+Include the API key in the `X-API-Key` header for all requests:
+
+```bash
+curl -H "X-API-Key: your_secret_api_key" \
+  http://localhost:8087/api/users
+```
+
+### Header Format
+
+```
+X-API-Key: your_secret_api_key
+```
+
+## Authentication Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST http://localhost:8087/api/user \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_secret_api_key" \
+  -d '{
+    "UserId": "user123",
+    "Labels": ["premium", "early_adopter"],
+    "Comment": "VIP user"
+  }'
+```
+
+```python Python
+import requests
+
+headers = {
+    "Content-Type": "application/json",
+    "X-API-Key": "your_secret_api_key"
+}
+
+data = {
+    "UserId": "user123",
+    "Labels": ["premium", "early_adopter"],
+    "Comment": "VIP user"
+}
+
+response = requests.post(
+    "http://localhost:8087/api/user",
+    json=data,
+    headers=headers
+)
+```
+
+```javascript JavaScript
+const headers = {
+  'Content-Type': 'application/json',
+  'X-API-Key': 'your_secret_api_key'
+};
+
+const data = {
+  UserId: 'user123',
+  Labels: ['premium', 'early_adopter'],
+  Comment: 'VIP user'
+};
+
+fetch('http://localhost:8087/api/user', {
+  method: 'POST',
+  headers: headers,
+  body: JSON.stringify(data)
+});
+```
+
+</CodeGroup>
+
+## Unauthenticated Endpoints
+
+Health check endpoints do not require authentication:
+
+- `GET /api/health/live` - Liveness probe
+- `GET /api/health/ready` - Readiness probe
+
+These endpoints can be accessed without the `X-API-Key` header.
+
+## Authentication Errors
+
+### 401 Unauthorized
+
+Returned when:
+- The `X-API-Key` header is missing
+- The API key is incorrect
+
+```json
+{
+  "error": "unauthorized"
+}
+```
+
+## Security Best Practices
+
+<Warning>
+Never expose your API key in client-side code or public repositories.
+</Warning>
+
+### Recommendations
+
+1. **Use HTTPS**: Always use HTTPS in production to encrypt API keys in transit
+2. **Rotate Keys**: Regularly rotate your API keys
+3. **Limit Access**: Use a reverse proxy to restrict API access by IP if needed
+4. **Environment Variables**: Store API keys in environment variables, not in code
+5. **Server-Side Only**: Make API calls from your backend, not from client-side JavaScript
+
+## Testing Without Authentication
+
+For development and testing, you can run Gorse without an API key by omitting the `api_key` configuration:
+
+```toml
+[server]
+# api_key not configured - authentication disabled
+```
+
+<Warning>
+This should only be used in development environments. Always configure an API key in production.
+</Warning>

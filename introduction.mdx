@@ -1,0 +1,185 @@
+---
+title: Introduction to Gorse
+description: Learn about Gorse, an AI-powered open-source recommender system written in Go
+---
+
+Gorse is an AI-powered open-source recommender system written in Go. Gorse aims to be a universal open-source recommender system that can be quickly integrated into a wide variety of online services. By importing items, users, and interaction data into Gorse, the system will automatically train models to generate recommendations for each user.
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Multi-source Recommendations" icon="layer-group">
+    Recommend items from latest, user-to-user, item-to-item, collaborative filtering and more
+  </Card>
+  <Card title="Multimodal Support" icon="images">
+    Support multimodal content including text, images, and videos via embedding
+  </Card>
+  <Card title="AI-Powered" icon="brain">
+    Support both classical recommenders and LLM-based recommenders
+  </Card>
+  <Card title="GUI Dashboard" icon="chart-line">
+    Provide GUI dashboard for recommendation pipeline editing, system monitoring, and data management
+  </Card>
+  <Card title="RESTful APIs" icon="code">
+    Expose RESTful APIs for data CRUD and recommendation requests
+  </Card>
+  <Card title="Distributed Architecture" icon="network-wired">
+    Single-node training with distributed prediction for scalability
+  </Card>
+</CardGroup>
+
+## How It Works
+
+Gorse follows a straightforward workflow to deliver personalized recommendations:
+
+<Steps>
+  <Step title="Import Data">
+    Import items, users, and interaction data (feedback) into Gorse through RESTful APIs
+  </Step>
+  <Step title="Automatic Training">
+    The master node automatically trains recommendation models on the imported data
+  </Step>
+  <Step title="Generate Recommendations">
+    Worker nodes generate offline recommendations for each user in the background
+  </Step>
+  <Step title="Serve Recommendations">
+    Server nodes expose RESTful APIs to serve real-time recommendations to your application
+  </Step>
+</Steps>
+
+## Supported Databases
+
+Gorse provides flexible storage options to fit your infrastructure:
+
+### Data Storage
+
+Persistent storage for items, users, and feedback:
+
+- **MySQL** - `mysql://[username[:password]@][protocol[(address)]]/dbname`
+- **PostgreSQL** - `postgres://user:password@host:port/dbname`
+- **MongoDB** - `mongodb://[username:password@]host1[:port1]/database`
+- **ClickHouse** - `clickhouse://user:password@host[:port]/database`
+- **SQLite** - `sqlite://<path>` (for testing)
+
+### Cache Storage
+
+Fast caching for recommendations and intermediate results:
+
+- **Redis** - `redis://user:password@host:port/db_number`
+- **MySQL** - `mysql://[username[:password]@][protocol[(address)]]/dbname`
+- **PostgreSQL** - `postgres://user:password@host:port/dbname`
+- **MongoDB** - `mongodb://[username:password@]host1[:port1]/database`
+- **SQLite** - `sqlite://<path>` (for testing)
+
+<Note>
+For production deployments, Redis is recommended for cache storage due to its performance characteristics.
+</Note>
+
+## Recommendation Strategies
+
+Gorse supports multiple recommendation strategies that can be combined:
+
+### Collaborative Filtering
+
+Matrix factorization-based collaborative filtering that learns from user-item interactions.
+
+```toml
+[recommend.collaborative]
+type = "mf"  # matrix factorization
+fit_period = "60m"
+fit_epoch = 100
+```
+
+### Item-to-Item
+
+Find similar items based on embeddings, tags, or common users.
+
+```toml
+[[recommend.item-to-item]]
+name = "neighbors"
+type = "embedding"  # or "tags", "users"
+column = "item.Labels.embedding"
+```
+
+### User-to-User
+
+Find similar users based on embeddings, tags, or common items.
+
+```toml
+[[recommend.user-to-user]]
+name = "neighbors"
+type = "items"  # or "embedding", "tags"
+```
+
+### Non-Personalized
+
+Leaderboards based on custom scoring functions.
+
+```toml
+[[recommend.non-personalized]]
+name = "most_starred_weekly"
+score = "count(feedback, .FeedbackType == 'star')"
+filter = "(now() - item.Timestamp).Hours() < 168"
+```
+
+### External Recommenders
+
+Integrate external recommendation sources via custom scripts.
+
+```toml
+[[recommend.external]]
+name = "trending"
+script = """
+const response = fetch("https://api.example.com/trending");
+JSON.parse(response.body).map(item => item.id)
+"""
+```
+
+### Ranking and Reranking
+
+Use factorization machines (FM) or LLM-based rerankers to optimize final recommendations.
+
+```toml
+[recommend.ranker]
+type = "fm"  # or "llm"
+recommenders = ["latest", "collaborative", "item-to-item/neighbors"]
+fit_period = "60m"
+```
+
+## Use Cases
+
+Gorse is versatile and can be applied to various domains:
+
+- **E-commerce**: Product recommendations based on browsing and purchase history
+- **Content Platforms**: Article, video, or music recommendations
+- **Social Networks**: Friend suggestions and content feeds
+- **Learning Platforms**: Course and learning material recommendations
+- **App Stores**: Application discovery and recommendations
+
+## Why Gorse?
+
+<CardGroup cols={2}>
+  <Card title="Easy Integration" icon="plug">
+    Simple RESTful APIs make it easy to integrate with any application
+  </Card>
+  <Card title="Scalable" icon="arrows-maximize">
+    Distributed architecture scales horizontally by adding worker and server nodes
+  </Card>
+  <Card title="Production Ready" icon="shield-check">
+    Battle-tested in production environments with monitoring and observability
+  </Card>
+  <Card title="Open Source" icon="code-branch">
+    Apache 2.0 licensed with an active community and regular updates
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get Gorse up and running in minutes with Docker
+  </Card>
+  <Card title="Architecture" icon="sitemap" href="/architecture">
+    Learn about Gorse's distributed architecture
+  </Card>
+</CardGroup>

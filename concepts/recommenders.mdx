@@ -1,0 +1,318 @@
+---
+title: Recommender Types
+description: Non-personalized, item-to-item, user-to-user, and collaborative filtering recommenders
+---
+
+Gorse provides four types of recommenders that can be combined to create powerful recommendation pipelines. Each type serves different use cases and works with different data signals.
+
+## Recommender Overview
+
+| Recommender Type | Personalized | Cold Start | Use Case |
+|-----------------|--------------|------------|----------|
+| **Non-Personalized** | No | Yes | Trending items, global popularity |
+| **Item-to-Item** | Partial | Yes | Similar items, content-based |
+| **User-to-User** | Yes | No | Find similar users, social recommendations |
+| **Collaborative Filtering** | Yes | No | Personalized predictions via matrix factorization |
+
+## Non-Personalized Recommenders
+
+Non-personalized recommenders rank items using global statistics without considering individual user preferences. They're ideal for cold-start users and homepage trending sections.
+
+### Configuration
+
+```toml
+[[recommend.non-personalized]]
+name = "trending"
+score = "len(feedback) * 0.7 + (now() - item.Timestamp).Hours() * -0.0001"
+filter = "!item.IsHidden && item.Timestamp > now().AddDate(0, 0, -30)"
+```
+
+### How It Works
+
+1. **Score Expression**: Evaluates a formula for each item
+2. **Filter Expression**: Removes items that don't meet criteria
+3. **Ranking**: Items are sorted by score in descending order
+
+### Available Variables
+
+- `item`: The item being scored (Item struct)
+- `feedback`: Array of all feedback for this item
+- `now()`: Current timestamp function
+
+### Example Use Cases
+
+<AccordionGroup>
+  <Accordion title="Trending by Engagement">
+    ```toml
+    name = "trending"
+    score = "len(feedback) * 1.0"
+    filter = "!item.IsHidden"
+    ```
+    Ranks items by total interaction count.
+  </Accordion>
+
+  <Accordion title="Recent Releases">
+    ```toml
+    name = "new_releases"
+    score = "item.Timestamp.Unix()"
+    filter = "item.Timestamp > now().AddDate(0, 0, -7)"
+    ```
+    Shows items from the last 7 days, newest first.
+  </Accordion>
+
+  <Accordion title="Category Popularity">
+    ```toml
+    name = "popular_action"
+    score = "len(feedback)"
+    filter = "'action' in item.Categories"
+    ```
+    Popular items within a specific category.
+  </Accordion>
+
+  <Accordion title="Time-Decayed Popularity">
+    ```toml
+    name = "hot"
+    score = "len(feedback) / (1 + (now() - item.Timestamp).Hours() / 24)"
+    filter = "!item.IsHidden"
+    ```
+    Recent items get a boost in ranking.
+  </Accordion>
+</AccordionGroup>
+
+## Item-to-Item Recommenders
+
+Item-to-item recommenders find similar items based on shared characteristics. They work for both personalized ("users who liked this also liked") and non-personalized ("similar items") scenarios.
+
+### Configuration Types
+
+#### Embedding-Based Similarity
+
+```toml
+[[recommend.item-to-item]]
+name = "content_similar"
+type = "embedding"
+column = "item.Labels.embedding"
+```
+
+Finds items with similar embedding vectors using HNSW (Hierarchical Navigable Small World) indexing.
+
+#### Tag-Based Similarity
+
+```toml
+[[recommend.item-to-item]]
+name = "tag_similar"
+type = "tags"
+column = "item.Labels.tags"
+```
+
+Uses TF-IDF weighted cosine similarity on item tags.
+
+#### User-Based Similarity
+
+```toml
+[[recommend.item-to-item]]
+name = "collaborative_similar"
+type = "users"
+column = "item.ItemId"
+```
+
+Finds items liked by similar user groups (collaborative filtering without user profiles).
+
+#### LLM-Based Similarity
+
+```toml
+[[recommend.item-to-item]]
+name = "chat_similar"
+type = "chat"
+column = "item.Labels.description"
+prompt = "Generate an embedding that captures the semantic meaning of this item."
+```
+
+Uses OpenAI-compatible APIs to generate embeddings from text descriptions.
+
+#### Auto Mode
+
+```toml
+[[recommend.item-to-item]]
+name = "auto_similar"
+type = "auto"
+column = "item.Labels"
+```
+
+Automatically selects the best similarity method based on available data.
+
+### How It Works (Embedding Type)
+
+1. **Index Building**: Creates HNSW index from item embeddings
+2. **Nearest Neighbor Search**: For each item, finds K most similar items
+3. **Scoring**: Similarity score = `1.0 / (1.0 + distance)`
+4. **Caching**: Results are cached for fast retrieval
+
+## User-to-User Recommenders
+
+User-to-user recommenders find similar users and recommend items liked by those users. Useful for social features and community-based recommendations.
+
+### Configuration Types
+
+#### Embedding-Based
+
+```toml
+[[recommend.user-to-user]]
+name = "similar_users"
+type = "embedding"
+column = "user.Labels.profile_embedding"
+```
+
+#### Tag-Based
+
+```toml
+[[recommend.user-to-user]]
+name = "interest_match"
+type = "tags"
+column = "user.Labels.interests"
+```
+
+#### Item-Based (Collaborative)
+
+```toml
+[[recommend.user-to-user]]
+name = "taste_match"
+type = "items"
+column = "user.UserId"
+```
+
+Finds users with similar feedback patterns.
+
+### How It Works
+
+1. **User Indexing**: Builds similarity index from user features or feedback
+2. **Similar User Discovery**: For each user, finds K most similar users
+3. **Item Aggregation**: Collects items liked by similar users
+4. **Filtering**: Removes items already interacted with
+5. **Ranking**: Scores items by similarity-weighted popularity
+
+## Collaborative Filtering
+
+Collaborative filtering uses matrix factorization to learn latent user and item factors, enabling personalized predictions.
+
+### Configuration
+
+```toml
+[recommend.collaborative]
+type = "mf"              # Matrix factorization
+fit_period = "60m"       # Retrain every 60 minutes
+fit_epoch = 100          # Training epochs
+optimize_period = "24h"  # Hyperparameter tuning frequency
+optimize_trials = 10     # Optuna optimization trials
+
+[recommend.collaborative.early_stopping]
+patience = 5             # Stop if no improvement for 5 epochs
+```
+
+### How It Works
+
+1. **Training**: Factorizes user-item feedback matrix into latent vectors
+2. **Prediction**: `score = dot(user_vector, item_vector)`
+3. **Recommendation**: Ranks items by predicted score
+4. **Optimization**: Uses Optuna to find optimal hyperparameters (learning rate, regularization, factors)
+
+See [Collaborative Filtering](/concepts/collaborative-filtering) for details.
+
+## Latest Recommender
+
+Built-in recommender that returns newest items based on `item.Timestamp`.
+
+```toml
+[recommend.ranker]
+recommenders = ["latest"]  # Use latest as fallback
+```
+
+No configuration needed - automatically available.
+
+## Combining Recommenders
+
+Gorse supports two combination strategies:
+
+### Sequential Fallback
+
+```toml
+[recommend.ranker]
+type = "none"
+recommenders = ["collaborative"]
+
+[recommend.fallback]
+recommenders = [
+  "item-to-item/content_similar",
+  "non-personalized/trending",
+  "latest"
+]
+```
+
+Tries recommenders in order until `n` items are collected.
+
+### Ranking (FM or LLM)
+
+```toml
+[recommend.ranker]
+type = "fm"  # or "llm"
+recommenders = [
+  "collaborative",
+  "item-to-item/content_similar",
+  "non-personalized/trending"
+]
+```
+
+Combines multiple recommenders using a trained ranking model. See [Rankers](/concepts/rankers).
+
+## Recommender Selection Guide
+
+<AccordionGroup>
+  <Accordion title="New User (Cold Start)">
+    **Best Options:**
+    - Non-personalized (trending, popular)
+    - Item-to-item based on browsing history
+    
+    Avoid collaborative filtering until user has feedback.
+  </Accordion>
+
+  <Accordion title="Active User with Rich Feedback">
+    **Best Options:**
+    - Collaborative filtering (primary)
+    - Item-to-item for diversity
+    - User-to-user for social discovery
+    
+    Use ranker to blend signals.
+  </Accordion>
+
+  <Accordion title="Content-Heavy Application">
+    **Best Options:**
+    - Item-to-item with embedding or tags
+    - Non-personalized with content filtering
+    
+    Metadata quality matters more than interaction volume.
+  </Accordion>
+
+  <Accordion title="E-commerce">
+    **Best Options:**
+    - Collaborative filtering for purchases
+    - Item-to-item for "similar products"
+    - Non-personalized for trending/seasonal
+    
+    Use multiple feedback types (view, cart, purchase).
+  </Accordion>
+</AccordionGroup>
+
+## Performance Considerations
+
+- **Non-personalized**: Constant time (pre-computed)
+- **Item-to-item**: O(K log N) with HNSW index
+- **User-to-user**: O(K log M) with HNSW index
+- **Collaborative filtering**: O(K) vector lookup + dot product
+
+All recommenders cache results for fast serving.
+
+## Related Documentation
+
+- [Rankers](/concepts/rankers) - Combining recommenders with FM or LLM
+- [Collaborative Filtering](/concepts/collaborative-filtering) - Matrix factorization details
+- [Multimodal Content](/concepts/multimodal-content) - Embedding-based recommendations

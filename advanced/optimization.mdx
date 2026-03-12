@@ -1,0 +1,392 @@
+---
+title: Hyperparameter Optimization
+description: Optimize collaborative filtering and ranker models automatically
+---
+
+## Overview
+
+Gorse supports automatic hyperparameter optimization using Optuna (Tree-structured Parzen Estimator). This finds the best model parameters for your specific dataset without manual tuning.
+
+## Collaborative Filtering Optimization
+
+### Configuration
+
+Enable optimization for collaborative filtering:
+
+```toml
+[recommend.collaborative]
+type = "mf"  # Matrix factorization
+fit_period = "60m"       # Retrain every 60 minutes
+fit_epoch = 100          # Training epochs per fit
+optimize_period = "720m" # Run optimization every 12 hours
+optimize_trials = 100    # Number of trials per optimization
+
+[recommend.collaborative.early_stopping]
+patience = 10  # Stop if no improvement for 10 epochs
+```
+
+### How It Works
+
+1. **Initial Training**: Gorse trains a model with default parameters
+2. **Periodic Optimization**: Every `optimize_period`, Gorse runs `optimize_trials` trials
+3. **Parameter Search**: Each trial tests different hyperparameters:
+   - Learning rate (`lr`)
+   - Regularization (`reg`)
+   - Initialization stddev (`init_std_dev`)
+4. **Best Model Selection**: The best-performing model is saved and used for recommendations
+
+### Optimization Parameters
+
+<ParamField path="recommend.collaborative.optimize_period" type="duration">
+  How often to run optimization. Set to `"0"` to disable. Recommended: 12-24 hours.
+</ParamField>
+
+<ParamField path="recommend.collaborative.optimize_trials" type="integer" default="10">
+  Number of trials per optimization run. More trials = better results but longer runtime. Recommended: 50-100.
+</ParamField>
+
+<ParamField path="recommend.collaborative.fit_epoch" type="integer" default="100">
+  Training epochs per trial. More epochs = better convergence but slower trials.
+</ParamField>
+
+<ParamField path="recommend.collaborative.early_stopping.patience" type="integer">
+  Stop training if validation score doesn't improve for this many epochs. Speeds up optimization.
+</ParamField>
+
+### Monitored Metrics
+
+Optimization maximizes **NDCG@10** (Normalized Discounted Cumulative Gain):
+
+- **NDCG**: Measures ranking quality (higher is better, max: 1.0)
+- **@10**: Evaluates top-10 recommendations
+
+### Hyperparameter Search Space
+
+For BPR (Bayesian Personalized Ranking):
+
+```go
+// From source/model/cf/model.go:397
+model.Params{
+    model.NFactors:   16,                                    // Fixed at 16
+    model.Lr:         trial.SuggestLogFloat(0.001, 0.1),    // 10^-3 to 10^-1
+    model.Reg:        trial.SuggestLogFloat(0.001, 0.1),    // 10^-3 to 10^-1
+    model.InitMean:   0,                                      // Fixed at 0
+    model.InitStdDev: trial.SuggestLogFloat(0.001, 0.1),    // 10^-3 to 10^-1
+}
+```
+
+For ALS (Alternating Least Squares):
+
+```go
+// Similar parameter ranges
+model.Params{
+    model.NFactors:   16,
+    model.Reg:        trial.SuggestLogFloat(0.001, 0.1),
+    model.InitMean:   0,
+    model.InitStdDev: trial.SuggestLogFloat(0.001, 0.1),
+}
+```
+
+## Ranker Optimization
+
+### Factorization Machine Ranker
+
+Optimize the FM (Factorization Machine) ranker:
+
+```toml
+[recommend.ranker]
+type = "fm"
+recommenders = ["collaborative", "item-to-item/similar", "latest"]
+fit_period = "60m"       # Retrain every 60 minutes
+fit_epoch = 50           # Training epochs
+optimize_period = "720m" # Optimize every 12 hours
+optimize_trials = 50     # Number of trials
+cache_expire = "120h"    # Cache ranked results for 5 days
+
+[recommend.ranker.early_stopping]
+patience = 5  # Stop if no improvement for 5 epochs
+```
+
+### How Ranker Optimization Works
+
+1. **Data Collection**: Ranker collects feedback on items from multiple recommenders
+2. **Training**: Learns to predict which recommender's items users prefer
+3. **Optimization**: Searches for best hyperparameters to maximize ranking accuracy (AUC)
+4. **Re-ranking**: Uses optimized model to combine and re-rank items
+
+### FM Hyperparameter Search Space
+
+For AFM (Attentional Factorization Machine):
+
+```go
+// From source/model/ctr/fm.go:73
+model.Params{
+    model.NFactors:   16,                                    // Fixed at 16
+    model.Lr:         trial.SuggestLogFloat(0.001, 0.1),    // Learning rate
+    model.Reg:        trial.SuggestLogFloat(0.001, 0.1),    // Regularization
+    model.InitMean:   0,                                      // Fixed at 0
+    model.InitStdDev: trial.SuggestLogFloat(0.001, 0.1),    // Init stddev
+}
+```
+
+### Monitored Metrics
+
+Ranker optimization maximizes **AUC** (Area Under ROC Curve):
+
+- **AUC**: Measures ranking quality (higher is better, max: 1.0)
+- Evaluates how well the ranker predicts user preferences
+
+## Optimization Strategy
+
+### Tree-structured Parzen Estimator (TPE)
+
+Gorse uses Optuna's TPE algorithm:
+
+1. **Early trials**: Random sampling to explore parameter space
+2. **Later trials**: Model-guided sampling focusing on promising regions
+3. **Convergence**: Finds optimal parameters after `optimize_trials` trials
+
+### Training vs Validation Split
+
+Optimization uses a 80/20 train/validation split:
+
+- **Training set (80%)**: Used to fit model parameters
+- **Validation set (20%)**: Used to evaluate hyperparameters
+
+This prevents overfitting to the training data.
+
+## Performance Considerations
+
+### Optimization Cost
+
+Optimization is computationally expensive:
+
+```
+Time = optimize_trials × fit_epoch × (training_time_per_epoch)
+```
+
+Example: 100 trials × 100 epochs × 1s = ~3 hours
+
+### Recommended Settings
+
+**Small datasets** (&lt;10K interactions):
+```toml
+optimize_trials = 50
+fit_epoch = 50
+optimize_period = "1440m"  # Daily
+```
+
+**Medium datasets** (10K-1M interactions):
+```toml
+optimize_trials = 100
+fit_epoch = 100
+optimize_period = "720m"  # Twice daily
+```
+
+**Large datasets** (>1M interactions):
+```toml
+optimize_trials = 50
+fit_epoch = 50
+optimize_period = "1440m"  # Daily
+[recommend.collaborative.early_stopping]
+patience = 10
+```
+
+### Parallelization
+
+Optimization runs in parallel using `n_jobs`:
+
+```toml
+[master]
+n_jobs = 8  # Use 8 CPU cores
+```
+
+Each trial trains independently, so more cores = faster optimization.
+
+## Monitoring Optimization
+
+### Master Logs
+
+Watch optimization progress:
+
+```bash
+tail -f /var/log/gorse/master.log | grep "optimize"
+```
+
+Log output:
+
+```
+[INFO] start optimization
+[DEBUG] trial 1/100: NDCG@10=0.3421 params={lr:0.01 reg:0.001 init_std_dev:0.05}
+[DEBUG] trial 2/100: NDCG@10=0.3598 params={lr:0.005 reg:0.01 init_std_dev:0.01}
+...
+[INFO] optimization complete: best_score=0.4123 params={lr:0.007 reg:0.003 init_std_dev:0.02}
+```
+
+### Dashboard
+
+View optimization results in the Gorse dashboard:
+
+1. Navigate to **System** > **Models**
+2. See current model parameters
+3. View optimization history
+4. Compare NDCG/AUC scores over time
+
+## Manual Parameter Tuning
+
+If you prefer manual tuning, disable optimization and set parameters directly:
+
+```toml
+[recommend.collaborative]
+type = "mf"
+fit_period = "60m"
+fit_epoch = 100
+optimize_period = "0"  # Disable optimization
+
+# Set parameters manually
+[recommend.collaborative.params]
+n_factors = 16
+lr = 0.005          # Learning rate
+reg = 0.01          # Regularization
+init_std_dev = 0.01 # Initialization stddev
+```
+
+### Parameter Guidelines
+
+**Learning Rate (`lr`)**:
+- Too high: Model doesn't converge
+- Too low: Training is slow
+- Typical: 0.001 - 0.01
+
+**Regularization (`reg`)**:
+- Too high: Underfitting
+- Too low: Overfitting
+- Typical: 0.001 - 0.1
+
+**Init StdDev (`init_std_dev`)**:
+- Controls initial weight variance
+- Too high: Unstable training
+- Too low: Slow convergence
+- Typical: 0.001 - 0.1
+
+## Benchmarking
+
+Use `gorse-cli` to benchmark different configurations:
+
+### Collaborative Filtering
+
+```bash
+# Uses config settings and runs optimization
+gorse-cli bench-cf --config config.toml
+```
+
+### Ranker
+
+```bash
+# Benchmark FM ranker vs LLM ranker
+gorse-cli bench-llm --config config.toml
+```
+
+## Best Practices
+
+### 1. Start with Default Optimization
+
+Let Gorse find good parameters automatically:
+
+```toml
+[recommend.collaborative]
+type = "mf"
+optimize_period = "720m"
+optimize_trials = 100
+```
+
+### 2. Use Early Stopping
+
+Save time by stopping unpromising trials:
+
+```toml
+[recommend.collaborative.early_stopping]
+patience = 10
+```
+
+### 3. Monitor Convergence
+
+If optimization scores plateau, reduce `optimize_trials` or increase `optimize_period`.
+
+### 4. Balance Frequency and Cost
+
+- **Stable data**: Optimize less frequently (daily)
+- **Changing data**: Optimize more frequently (every 12 hours)
+- **Production**: Run during off-peak hours
+
+### 5. Disable for Small Datasets
+
+For &lt;1K interactions, default parameters work well:
+
+```toml
+optimize_period = "0"  # Disable
+```
+
+## Troubleshooting
+
+### Optimization Takes Too Long
+
+**Solutions**:
+1. Reduce `optimize_trials` (e.g., 50 instead of 100)
+2. Reduce `fit_epoch` (e.g., 50 instead of 100)
+3. Enable `early_stopping` with small `patience` (e.g., 5)
+4. Increase `optimize_period` (e.g., daily instead of twice daily)
+
+### Poor Optimization Results
+
+**Solutions**:
+1. Increase `optimize_trials` for better parameter search
+2. Increase `fit_epoch` for better convergence
+3. Check if dataset is too small (&lt;1K interactions)
+4. Verify validation split has enough diversity
+
+### High Memory Usage
+
+**Solutions**:
+1. Reduce `n_jobs` (fewer parallel trials)
+2. Reduce `optimize_trials`
+3. Disable optimization on low-memory systems
+
+### No Improvement Over Default
+
+**Possible causes**:
+- Dataset too small for meaningful optimization
+- Default parameters are already optimal
+- Insufficient `optimize_trials` to find better parameters
+
+**Solutions**:
+1. Try manual tuning based on domain knowledge
+2. Collect more interaction data
+3. Use different model type (BPR vs ALS)
+
+## Advanced: Custom Optimization
+
+For advanced users, you can modify the search space by forking Gorse and editing:
+
+- `source/model/cf/model.go` (collaborative filtering)
+- `source/model/ctr/fm.go` (factorization machines)
+
+Example: Add `n_factors` to search space:
+
+```go
+func (bpr *BPR) SuggestParams(trial goptuna.Trial) model.Params {
+    return model.Params{
+        model.NFactors:   trial.SuggestInt("n_factors", 8, 64),  // 8 to 64
+        model.Lr:         trial.SuggestLogFloat("lr", 0.001, 0.1),
+        model.Reg:        trial.SuggestLogFloat("reg", 0.001, 0.1),
+        model.InitStdDev: trial.SuggestLogFloat("init_std_dev", 0.001, 0.1),
+    }
+}
+```
+
+## See Also
+
+- [Collaborative Filtering Configuration](/deployment/configuration#collaborative-filtering)
+- [Ranker Configuration](/deployment/configuration#ranker)
+- [LLM-Based Re-ranking](/advanced/llm-rankers)
+- [Benchmarking Guide](/advanced/embedding-models#benchmarking-embeddings)

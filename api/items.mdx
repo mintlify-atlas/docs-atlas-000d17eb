@@ -1,0 +1,419 @@
+---
+title: 'Item Management'
+description: 'Manage items in your catalog'
+---
+
+## Insert an Item
+
+Create a new item or update an existing item.
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST http://localhost:8087/api/item \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '{
+    "ItemId": "item123",
+    "IsHidden": false,
+    "Categories": ["electronics", "smartphones"],
+    "Timestamp": "2024-01-15T10:30:00Z",
+    "Labels": {"brand": "Apple", "price": 999},
+    "Comment": "iPhone 15 Pro"
+  }'
+```
+
+```python Python
+import requests
+from datetime import datetime
+
+data = {
+    "ItemId": "item123",
+    "IsHidden": False,
+    "Categories": ["electronics", "smartphones"],
+    "Timestamp": datetime.now().isoformat(),
+    "Labels": {"brand": "Apple", "price": 999},
+    "Comment": "iPhone 15 Pro"
+}
+
+response = requests.post(
+    "http://localhost:8087/api/item",
+    json=data,
+    headers={"X-API-Key": "your_api_key"}
+)
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+POST /api/item
+```
+
+### Request Body
+
+<ParamField body="ItemId" type="string" required>
+  Unique identifier for the item
+</ParamField>
+
+<ParamField body="IsHidden" type="boolean" default="false">
+  Whether the item is hidden from recommendations
+</ParamField>
+
+<ParamField body="Categories" type="array">
+  Array of category strings the item belongs to
+</ParamField>
+
+<ParamField body="Timestamp" type="string">
+  Timestamp when the item was created/published (ISO 8601 format or various date formats)
+</ParamField>
+
+<ParamField body="Labels" type="array | object">
+  Item labels/features. Can be:
+  - Array of strings: `["featured", "on-sale"]`
+  - Array of numbers: `[999, 4.5]`
+  - Object with nested structure: `{"brand": "Apple", "price": 999}`
+</ParamField>
+
+<ParamField body="Comment" type="string">
+  Optional comment or description for the item
+</ParamField>
+
+### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+## Get an Item
+
+Retrieve a specific item by ID.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  http://localhost:8087/api/item/item123
+```
+
+### Endpoint
+
+```
+GET /api/item/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID to retrieve
+</ParamField>
+
+### Response
+
+```json
+{
+  "ItemId": "item123",
+  "IsHidden": false,
+  "Categories": ["electronics", "smartphones"],
+  "Timestamp": "2024-01-15T10:30:00Z",
+  "Labels": {"brand": "Apple", "price": 999},
+  "Comment": "iPhone 15 Pro"
+}
+```
+
+<ResponseField name="ItemId" type="string">
+  Unique identifier for the item
+</ResponseField>
+
+<ResponseField name="IsHidden" type="boolean">
+  Whether the item is hidden from recommendations
+</ResponseField>
+
+<ResponseField name="Categories" type="array">
+  Array of categories the item belongs to
+</ResponseField>
+
+<ResponseField name="Timestamp" type="string">
+  Item creation/publication timestamp
+</ResponseField>
+
+<ResponseField name="Labels" type="array | object">
+  Item labels or features
+</ResponseField>
+
+<ResponseField name="Comment" type="string">
+  Item comment or description
+</ResponseField>
+
+## Modify an Item
+
+Update specific fields of an existing item.
+
+```bash
+curl -X PATCH http://localhost:8087/api/item/item123 \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '{
+    "IsHidden": true,
+    "Categories": ["electronics"],
+    "Comment": "Out of stock"
+  }'
+```
+
+### Endpoint
+
+```
+PATCH /api/item/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID to modify
+</ParamField>
+
+### Request Body
+
+<ParamField body="IsHidden" type="boolean">
+  Updated hidden status
+</ParamField>
+
+<ParamField body="Categories" type="array">
+  Updated categories
+</ParamField>
+
+<ParamField body="Timestamp" type="string">
+  Updated timestamp
+</ParamField>
+
+<ParamField body="Labels" type="array | object">
+  Updated labels
+</ParamField>
+
+<ParamField body="Comment" type="string">
+  Updated comment
+</ParamField>
+
+### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+## Batch Insert Items
+
+Insert multiple items in a single request.
+
+```bash
+curl -X POST http://localhost:8087/api/items \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '[
+    {
+      "ItemId": "item123",
+      "Categories": ["electronics"],
+      "Comment": "Item 1"
+    },
+    {
+      "ItemId": "item456",
+      "Categories": ["books"],
+      "Comment": "Item 2"
+    }
+  ]'
+```
+
+### Endpoint
+
+```
+POST /api/items
+```
+
+### Request Body
+
+Array of item objects (same structure as single item insert).
+
+### Response
+
+```json
+{
+  "RowAffected": 2
+}
+```
+
+## List Items
+
+Retrieve a paginated list of items.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/items?n=10&cursor="
+```
+
+### Endpoint
+
+```
+GET /api/items
+```
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return per page
+</ParamField>
+
+<ParamField query="cursor" type="string">
+  Pagination cursor for the next page. Empty for the first page.
+</ParamField>
+
+### Response
+
+```json
+{
+  "Cursor": "next_cursor_value",
+  "Items": [
+    {
+      "ItemId": "item123",
+      "IsHidden": false,
+      "Categories": ["electronics"],
+      "Timestamp": "2024-01-15T10:30:00Z",
+      "Labels": {"brand": "Apple"},
+      "Comment": "iPhone 15 Pro"
+    }
+  ]
+}
+```
+
+<ResponseField name="Cursor" type="string">
+  Cursor for fetching the next page. Empty if no more pages.
+</ResponseField>
+
+<ResponseField name="Items" type="array">
+  Array of item objects
+</ResponseField>
+
+## Delete an Item
+
+Delete an item and all associated feedback.
+
+```bash
+curl -X DELETE http://localhost:8087/api/item/item123 \
+  -H "X-API-Key: your_api_key"
+```
+
+### Endpoint
+
+```
+DELETE /api/item/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID to delete
+</ParamField>
+
+### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+<Warning>
+Deleting an item will also delete all feedback associated with that item.
+</Warning>
+
+## Manage Item Categories
+
+### Insert a Category
+
+Add a category to an item.
+
+```bash
+curl -X PUT http://localhost:8087/api/item/item123/category/on-sale \
+  -H "X-API-Key: your_api_key"
+```
+
+#### Endpoint
+
+```
+PUT /api/item/{item-id}/category/{category}
+```
+
+#### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID
+</ParamField>
+
+<ParamField path="category" type="string" required>
+  Category to add
+</ParamField>
+
+#### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+### Delete a Category
+
+Remove a category from an item.
+
+```bash
+curl -X DELETE http://localhost:8087/api/item/item123/category/on-sale \
+  -H "X-API-Key: your_api_key"
+```
+
+#### Endpoint
+
+```
+DELETE /api/item/{item-id}/category/{category}
+```
+
+#### Path Parameters
+
+<ParamField path="item-id" type="string" required>
+  Item ID
+</ParamField>
+
+<ParamField path="category" type="string" required>
+  Category to remove
+</ParamField>
+
+#### Response
+
+```json
+{
+  "RowAffected": 1
+}
+```
+
+## Timestamp Format
+
+The `Timestamp` field accepts various date/time formats:
+
+- ISO 8601: `2024-01-15T10:30:00Z`
+- RFC3339: `2024-01-15T10:30:00+00:00`
+- Unix timestamp: `1705318200`
+- Human-readable: `January 15, 2024`
+
+## Hidden Items
+
+Items marked as `IsHidden: true` will be:
+- Excluded from recommendations
+- Excluded from similar item results
+- Still accessible via direct GET requests
+- Still included in feedback operations
+
+Use this for:
+- Out of stock items
+- Seasonal items
+- Deprecated items
+- Testing items

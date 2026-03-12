@@ -1,0 +1,237 @@
+---
+title: Data Model
+description: Understanding users, items, and feedback in Gorse
+---
+
+Gorse's recommendation engine is built on three core data structures that represent the interactions between users and items. Understanding these structures is essential for effective system design and usage.
+
+## Core Entities
+
+### Users
+
+Users represent the entities receiving recommendations. Each user has a unique identifier and optional metadata.
+
+```go
+type User struct {
+    UserId  string  // Unique user identifier
+    Labels  any     // Flexible metadata (nested maps, arrays, numbers, strings)
+    Comment string  // Optional description
+}
+```
+
+**User Labels**
+
+Labels provide flexible metadata storage supporting:
+- **String arrays**: `["premium", "active"]`
+- **Number arrays**: `[25, 1.5]`
+- **Nested maps**: `{"location": "US", "age": 25, "preferences": ["action", "comedy"]}`
+
+Labels enable user-based filtering and similarity calculations in user-to-user recommenders.
+
+**Example User Data**
+
+```json
+{
+  "user_id": "user_123",
+  "labels": {
+    "age": 28,
+    "location": "San Francisco",
+    "interests": ["technology", "sports"],
+    "premium": true
+  },
+  "comment": "Active user since 2024"
+}
+```
+
+### Items
+
+Items represent the entities being recommended. Items support rich metadata including categories, timestamps, and custom labels.
+
+```go
+type Item struct {
+    ItemId     string    // Unique item identifier
+    IsHidden   bool      // Hide from recommendations if true
+    Categories []string  // Category tags for filtering
+    Timestamp  time.Time // Creation/publication time
+    Labels     any       // Flexible metadata
+    Comment    string    // Optional description
+}
+```
+
+**Item Properties**
+
+- **ItemId**: Unique identifier (e.g., "movie_456", "product_789")
+- **IsHidden**: When true, item is excluded from all recommendations
+- **Categories**: Used for category-based filtering (e.g., `["action", "thriller"]`)
+- **Timestamp**: Used by the `latest` recommender to surface recent items
+- **Labels**: Custom metadata for item-to-item similarity and filtering
+
+**Example Item Data**
+
+```json
+{
+  "item_id": "movie_456",
+  "is_hidden": false,
+  "categories": ["action", "sci-fi"],
+  "timestamp": "2024-03-15T10:30:00Z",
+  "labels": {
+    "director": "Christopher Nolan",
+    "year": 2024,
+    "rating": 8.5,
+    "tags": ["time-travel", "thriller"],
+    "embedding": [0.1, 0.2, 0.3, ...]
+  },
+  "comment": "Latest blockbuster release"
+}
+```
+
+### Feedback
+
+Feedback records represent user-item interactions. They are the foundation for collaborative filtering and personalized recommendations.
+
+```go
+type Feedback struct {
+    FeedbackType string    // Type of interaction (e.g., "click", "purchase", "like")
+    UserId       string    // User identifier
+    ItemId       string    // Item identifier
+    Value        float64   // Numeric value (e.g., rating, duration)
+    Timestamp    time.Time // When interaction occurred
+    Comment      string    // Optional context
+}
+```
+
+**Feedback Types**
+
+Gorse supports multiple feedback types to capture different interaction patterns:
+
+- **Explicit Feedback**: Direct user preferences
+  - `"rating"`: Star ratings (1-5)
+  - `"like"`: Binary preference
+  - `"review"`: Written feedback with numeric value
+
+- **Implicit Feedback**: Behavioral signals
+  - `"click"`: Item views
+  - `"purchase"`: Transactions
+  - `"watch"`: Video playback (value = watch duration)
+  - `"add_to_cart"`: Shopping cart additions
+
+**Positive vs Read Feedback**
+
+Feedback is classified into two categories via configuration:
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["purchase", "like", "rating > 3"]
+read_feedback_types = ["click", "view"]
+```
+
+- **Positive Feedback**: Strong user preference signals used for collaborative filtering training
+- **Read Feedback**: Lower-confidence signals used for replacement decay and exploration
+
+**Example Feedback Data**
+
+```json
+[
+  {
+    "feedback_type": "purchase",
+    "user_id": "user_123",
+    "item_id": "movie_456",
+    "value": 1.0,
+    "timestamp": "2024-03-15T14:22:00Z"
+  },
+  {
+    "feedback_type": "rating",
+    "user_id": "user_123",
+    "item_id": "movie_789",
+    "value": 4.5,
+    "timestamp": "2024-03-16T09:15:00Z"
+  },
+  {
+    "feedback_type": "watch",
+    "user_id": "user_123",
+    "item_id": "video_101",
+    "value": 1800.0,
+    "timestamp": "2024-03-16T20:30:00Z",
+    "comment": "Watched 30 minutes"
+  }
+]
+```
+
+## Label Validation
+
+Gorse validates label structures to ensure type safety:
+
+```go
+// Valid label types
+[]string          // ["tag1", "tag2"]
+[]float64         // [1.5, 2.3, 4.1]
+map[string]any    // {"key": "value", "nested": [1, 2, 3]}
+```
+
+**Nested Labels Example**
+
+```json
+{
+  "labels": {
+    "demographics": {
+      "age_group": "25-34",
+      "income_level": "high"
+    },
+    "behavior": {
+      "avg_session_duration": 450.5,
+      "purchase_frequency": 12
+    },
+    "preferences": ["sports", "news", "entertainment"]
+  }
+}
+```
+
+## Data Flow
+
+1. **Ingestion**: Users, items, and feedback are inserted via REST API or SDK
+2. **Storage**: Data is persisted in the configured data store (MySQL, PostgreSQL, MongoDB, etc.)
+3. **Processing**: Recommender algorithms consume this data to generate recommendations
+4. **Caching**: Computed recommendations are cached for fast retrieval
+5. **Serving**: API returns personalized recommendations filtered by user feedback
+
+## Time-to-Live (TTL)
+
+Control data freshness with TTL settings:
+
+```toml
+[recommend.data_source]
+positive_feedback_ttl = 180  # Days until positive feedback expires
+item_ttl = 365               # Days until items are considered stale
+```
+
+Expired data is excluded from recommendation calculations, ensuring relevance.
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Use consistent identifiers">
+    Use stable, unique IDs for users and items. Avoid changing IDs as this breaks historical feedback associations.
+  </Accordion>
+
+  <Accordion title="Choose appropriate feedback types">
+    Map your application events to meaningful feedback types. Use explicit feedback (ratings, likes) for stronger signals and implicit feedback (clicks, views) for exploration.
+  </Accordion>
+
+  <Accordion title="Leverage labels for filtering">
+    Store filterable attributes in labels (e.g., item price range, user subscription tier) to enable advanced recommendation scenarios.
+  </Accordion>
+
+  <Accordion title="Set realistic TTL values">
+    Balance freshness with data volume. Shorter TTLs keep recommendations current but reduce training data for collaborative filtering.
+  </Accordion>
+
+  <Accordion title="Use timestamps accurately">
+    Accurate timestamps enable temporal filtering and ensure the `latest` recommender works correctly.
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+- [Recommenders](/concepts/recommenders) - How recommender types use this data
+- [Collaborative Filtering](/concepts/collaborative-filtering) - Matrix factorization on feedback data
+- [API Reference](/api/items) - REST endpoints for data management

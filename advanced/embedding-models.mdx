@@ -1,0 +1,472 @@
+---
+title: Embedding Models
+description: Use embedding models for multimodal content recommendations
+---
+
+## Overview
+
+Gorse supports embedding-based recommendations for multimodal content (text, images, audio). You can use pre-computed embeddings stored in item labels or generate embeddings on-the-fly using OpenAI-compatible APIs.
+
+## Item-to-Item with Embeddings
+
+### Using Pre-computed Embeddings
+
+If you already have embeddings for your items, store them in item labels:
+
+```bash
+curl -X POST http://localhost:8087/api/item \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ItemId": "product_123",
+    "Labels": {
+      "title": "Wireless Headphones",
+      "embedding": [0.123, -0.456, 0.789, ...]
+    }
+  }'
+```
+
+Configure an embedding-based recommender:
+
+```toml
+[[recommend.item-to-item]]
+name = "similar_products"
+type = "embedding"
+column = "item.Labels.embedding"
+```
+
+### Generating Embeddings with OpenAI
+
+Gorse can generate embeddings from text fields using OpenAI-compatible APIs:
+
+```toml
+# OpenAI configuration
+[openai]
+base_url = "https://api.openai.com/v1"
+auth_token = "${OPENAI_AUTH_TOKEN}"
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 512
+embedding_rpm = 3000  # Requests per minute
+embedding_tpm = 1000000  # Tokens per minute
+
+# Item-to-item recommender using text embeddings
+[[recommend.item-to-item]]
+name = "content_similar"
+type = "embedding"
+column = "item.Labels.description"
+```
+
+### Configuration Options
+
+<ParamField path="openai.base_url" type="string" required>
+  API endpoint (e.g., `"https://api.openai.com/v1"` or your local endpoint)
+</ParamField>
+
+<ParamField path="openai.auth_token" type="string" required>
+  API authentication token
+</ParamField>
+
+<ParamField path="openai.embedding_model" type="string" required>
+  Model name (e.g., `"text-embedding-3-small"`, `"text-embedding-3-large"`)
+</ParamField>
+
+<ParamField path="openai.embedding_dimensions" type="integer">
+  Output dimensions (only for models that support it). Set to 0 to use model default.
+</ParamField>
+
+<ParamField path="openai.embedding_rpm" type="integer">
+  Rate limit: requests per minute
+</ParamField>
+
+<ParamField path="openai.embedding_tpm" type="integer">
+  Rate limit: tokens per minute
+</ParamField>
+
+<ParamField path="openai.log_file" type="string">
+  Path to log all OpenAI API calls (for debugging and cost tracking)
+</ParamField>
+
+## Supported Embedding Types
+
+### Text Embeddings
+
+Embed item descriptions, titles, or combined text fields:
+
+```toml
+[[recommend.item-to-item]]
+name = "text_similar"
+type = "embedding"
+column = "item.Labels.title + ' ' + item.Labels.description"
+```
+
+### Image Embeddings
+
+Use vision models (requires OpenAI-compatible vision API):
+
+```toml
+[[recommend.item-to-item]]
+name = "visual_similar"
+type = "embedding"
+column = "item.Labels.image_embedding"  # Pre-computed
+```
+
+### Multimodal Embeddings
+
+Combine embeddings from multiple modalities:
+
+```bash
+# Store combined embeddings
+curl -X POST http://localhost:8087/api/item \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ItemId": "video_123",
+    "Labels": {
+      "title": "Cooking Tutorial",
+      "multimodal_embedding": [...]  # Text + video frame embeddings
+    }
+  }'
+```
+
+## Benchmarking Embeddings
+
+Use `gorse-cli bench-embedding` to evaluate embedding model performance:
+
+### Using Pre-computed Embeddings
+
+```bash
+gorse-cli bench-embedding \
+  --config config.toml \
+  --embedding-column "item.Labels.embedding" \
+  --top 10
+```
+
+### Generating Embeddings from Text
+
+```bash
+gorse-cli bench-embedding \
+  --config config.toml \
+  --text-column "item.Labels.title + ' ' + item.Labels.description" \
+  --embedding-model "text-embedding-3-small" \
+  --embedding-dimensions 512 \
+  --top 10 \
+  --shots 5
+```
+
+### Command Options
+
+<ParamField path="--config" type="string" required>
+  Path to configuration file
+</ParamField>
+
+<ParamField path="--embedding-column" type="string">
+  Expression to extract pre-computed embeddings from items (e.g., `"item.Labels.embedding"`)
+</ParamField>
+
+<ParamField path="--text-column" type="string">
+  Expression to extract text for generating embeddings (e.g., `"item.Labels.description"`)
+</ParamField>
+
+<ParamField path="--embedding-model" type="string">
+  Override embedding model from config
+</ParamField>
+
+<ParamField path="--embedding-dimensions" type="integer">
+  Override embedding dimensions from config (0 for default)
+</ParamField>
+
+<ParamField path="--top" type="integer" default="10">
+  Evaluate top-K recommendations
+</ParamField>
+
+<ParamField path="--shots" type="integer">
+  Number of items in user history to use as context (default: all)
+</ParamField>
+
+<ParamField path="--jobs" type="integer">
+  Number of parallel jobs (defaults to number of CPUs)
+</ParamField>
+
+### Output
+
+The benchmark outputs evaluation metrics:
+
+```
++----------------------------+----------+--------------+-----------+
+|    EMBEDDING MODEL         | NDCG@10  | PRECISION@10 | RECALL@10 |
++----------------------------+----------+--------------+-----------+
+| text-embedding-3-small(512)| 0.3421   | 0.1823       | 0.4521    |
++----------------------------+----------+--------------+-----------+
+```
+
+**Metrics:**
+- **NDCG@K**: Normalized Discounted Cumulative Gain (ranking quality, higher is better)
+- **Precision@K**: Proportion of recommended items that are relevant
+- **Recall@K**: Proportion of relevant items that are recommended
+
+## OpenAI-Compatible Providers
+
+### OpenAI
+
+```toml
+[openai]
+base_url = "https://api.openai.com/v1"
+auth_token = "${OPENAI_AUTH_TOKEN}"
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 512
+```
+
+Models:
+- `text-embedding-3-small`: Fast, cost-effective (512-3072 dimensions)
+- `text-embedding-3-large`: Higher quality (256-3072 dimensions)
+
+### Azure OpenAI
+
+```toml
+[openai]
+base_url = "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT"
+auth_token = "${AZURE_OPENAI_KEY}"
+embedding_model = "text-embedding-3-small"
+```
+
+### Ollama (Local)
+
+```toml
+[openai]
+base_url = "http://localhost:11434/v1"
+auth_token = "ollama"  # Dummy token
+embedding_model = "nomic-embed-text"
+embedding_dimensions = 0
+embedding_rpm = 10000  # No rate limit for local
+```
+
+### Jina AI
+
+```toml
+[openai]
+base_url = "https://api.jina.ai/v1"
+auth_token = "${JINA_API_KEY}"
+embedding_model = "jina-embeddings-v3"
+embedding_dimensions = 1024
+```
+
+### Voyage AI
+
+```toml
+[openai]
+base_url = "https://api.voyageai.com/v1"
+auth_token = "${VOYAGE_API_KEY}"
+embedding_model = "voyage-3"
+embedding_dimensions = 1024
+```
+
+## Expression Language
+
+The `column` parameter uses Gorse's expression language to extract values from items:
+
+### Basic Field Access
+
+```toml
+column = "item.Labels.embedding"  # Direct field
+```
+
+### String Concatenation
+
+```toml
+column = "item.Labels.title + ' - ' + item.Labels.category"
+```
+
+### Conditional Logic
+
+```toml
+column = "item.Labels.description ?? item.Labels.title"  # Fallback
+```
+
+### Nested Objects
+
+```bash
+# Store nested data
+curl -X POST http://localhost:8087/api/item \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ItemId": "item_123",
+    "Labels": {
+      "metadata": {
+        "vectors": {
+          "content_embedding": [0.1, 0.2, ...]
+        }
+      }
+    }
+  }'
+```
+
+```toml
+# Access nested field
+column = "item.Labels.metadata.vectors.content_embedding"
+```
+
+## Distance Metrics
+
+Gorse uses **Euclidean distance** for embedding similarity:
+
+```
+distance = sqrt(sum((a[i] - b[i])^2))
+similarity_score = 1 / (1 + distance)
+```
+
+Embeddings are typically normalized, so Euclidean distance approximates cosine similarity.
+
+## Performance Optimization
+
+### Embedding Dimensions
+
+Lower dimensions = faster search, less memory:
+
+```toml
+[openai]
+embedding_dimensions = 512  # vs 1024 or 1536
+```
+
+Benchmark different sizes to find the best speed/quality tradeoff.
+
+### Rate Limiting
+
+Configure rate limits to match your API plan:
+
+```toml
+[openai]
+embedding_rpm = 3000  # Requests per minute
+embedding_tpm = 1000000  # Tokens per minute
+```
+
+Gorse automatically throttles requests to stay within limits.
+
+### Batch Processing
+
+When generating embeddings, Gorse processes items in parallel up to your `jobs` setting:
+
+```toml
+[master]
+n_jobs = 8  # Process 8 items concurrently
+```
+
+### Index Building
+
+Embeddings are indexed using HNSW (Hierarchical Navigable Small World) for fast approximate nearest neighbor search:
+
+- Build time: O(n log n)
+- Query time: O(log n)
+- Memory: O(n * dimensions)
+
+## Cost Tracking
+
+Log all OpenAI API calls to track usage and costs:
+
+```toml
+[openai]
+log_file = "/var/log/gorse/openai.log"
+```
+
+Log format (JSON):
+
+```json
+{
+  "level": "info",
+  "msg": "create embeddings",
+  "item_id": "product_123",
+  "model": "text-embedding-3-small",
+  "tokens": 42,
+  "duration": "123ms"
+}
+```
+
+Analyze costs:
+
+```bash
+# Count total tokens
+cat /var/log/gorse/openai.log | jq -r '.tokens' | awk '{s+=$1} END {print s}'
+
+# Calculate cost (example: $0.020 per 1M tokens)
+cat /var/log/gorse/openai.log | jq -r '.tokens' | awk '{s+=$1} END {printf "$%.2f\n", s/1000000*0.020}'
+```
+
+## Troubleshooting
+
+### Dimension Mismatch
+
+**Error**: "invalid column dimension"
+
+**Solution**: Ensure all embeddings have the same dimensions:
+
+```bash
+# Check embedding dimensions
+curl http://localhost:8087/api/item/item_123 | jq '.Labels.embedding | length'
+```
+
+### Out of Memory
+
+**Error**: System runs out of memory during index building
+
+**Solution**:
+1. Reduce embedding dimensions
+2. Reduce number of items
+3. Increase system memory
+4. Use disk-based storage (future feature)
+
+### Slow Performance
+
+**Issue**: Recommendations take too long
+
+**Solutions**:
+1. **Reduce dimensions**: Use 512 instead of 1536
+2. **Reduce top-K**: Request fewer similar items
+3. **Pre-compute**: Store embeddings instead of generating on-the-fly
+4. **Scale horizontally**: Add more worker nodes
+
+### API Rate Limits
+
+**Error**: HTTP 429 errors in logs
+
+**Solutions**:
+1. Lower `embedding_rpm` and `embedding_tpm` in config
+2. Upgrade API plan
+3. Switch to self-hosted embeddings
+
+## Examples
+
+### News Recommendation
+
+```toml
+[openai]
+base_url = "https://api.openai.com/v1"
+auth_token = "${OPENAI_AUTH_TOKEN}"
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 512
+
+[[recommend.item-to-item]]
+name = "similar_articles"
+type = "embedding"
+column = "item.Labels.headline + ' ' + item.Labels.summary"
+```
+
+### E-commerce
+
+```toml
+[[recommend.item-to-item]]
+name = "similar_products"
+type = "embedding"
+column = "item.Labels.title + ' ' + item.Labels.brand + ' ' + item.Labels.description"
+```
+
+### Video Platform
+
+```toml
+[[recommend.item-to-item]]
+name = "similar_videos"
+type = "embedding"
+column = "item.Labels.title + ' ' + item.Labels.tags + ' ' + item.Labels.transcript"
+```
+
+## See Also
+
+- [LLM-Based Re-ranking](/advanced/llm-rankers)
+- [Item-to-Item Recommenders](/deployment/configuration#item-to-item)
+- [External Recommenders](/advanced/external-recommenders)

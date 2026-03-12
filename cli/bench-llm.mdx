@@ -1,0 +1,192 @@
+---
+title: 'bench-llm'
+description: 'Benchmark LLM models for ranking recommendations'
+---
+
+## Overview
+
+The `bench-llm` command benchmarks Large Language Model (LLM) performance for ranking recommendations. It compares an LLM-based ranker against a baseline AFM (Attentional Factorization Machine) model using your actual dataset.
+
+## What It Does
+
+The benchmark:
+
+1. **Loads your dataset** from the configured database
+2. **Splits data** into training (80%) and testing (20%) sets
+3. **Trains an AFM model** as a baseline using the training data
+4. **Evaluates the LLM ranker** using context from training data to rank test candidates
+5. **Computes GAUC** (Group Area Under Curve) for both models
+6. **Compares results** in a summary table
+
+The evaluation measures how well each model ranks relevant items higher than irrelevant ones for each user, accounting for the number of candidates per user.
+
+## Usage
+
+```bash
+gorse-cli bench-llm --config <config-file> [flags]
+```
+
+## Flags
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--config`, `-c` | string | `""` | **Required.** Path to Gorse configuration file |
+| `--jobs`, `-j` | int | Number of CPUs | Number of parallel jobs for evaluation |
+| `--user-auc` | bool | `false` | Export per-user AUC scores to CSV files |
+
+## Example Commands
+
+### Basic Benchmark
+
+```bash
+gorse-cli bench-llm --config config.toml
+```
+
+### With User-Level Export
+
+```bash
+gorse-cli bench-llm --config config.toml --user-auc
+```
+
+This exports detailed per-user AUC scores to CSV files:
+- `AFM.csv` - User-level scores for the AFM baseline
+- `<model-name>.csv` - User-level scores for the LLM model
+
+### With Custom Job Count
+
+```bash
+gorse-cli bench-llm --config config.toml --jobs 8
+```
+
+## Configuration Requirements
+
+Your configuration file must include:
+
+### Database Settings
+
+```toml
+[database]
+data_store = "mysql://user:password@localhost:3306/gorse"
+data_table_prefix = "gorse_"
+```
+
+### Recommendation Settings
+
+```toml
+[recommend]
+context_size = 10  # Maximum number of feedback items to use as context
+
+[recommend.data_source]
+positive_feedback_types = ["click", "purchase"]
+read_feedback_types = ["read"]
+item_ttl = 0
+positive_feedback_ttl = 0
+```
+
+### LLM Ranker Settings
+
+```toml
+[recommend.ranker.reranker_api]
+model = "gpt-4"
+api_key = "your-api-key"
+base_url = "https://api.openai.com/v1"
+
+[recommend.ranker]
+query_template = "Based on user history: {{.History}}, rank these items"
+document_template = "Item: {{.ItemId}}, Category: {{.Category}}"
+```
+
+## Sample Output
+
+```
++-------+---------------+-----------+-----------+
+|       | #INTERACTIONS | #POSITIVE | #NEGATIVE |
++-------+---------------+-----------+-----------+
+| total | 10000         | 6000      | 4000      |
+| train | 8000          | 4800      | 3200      |
+| test  | 2000          | 1200      | 800       |
++-------+---------------+-----------+-----------+
+
++---------+--------+
+| RANKER  | GAUC   |
++---------+--------+
+| AFM     | 0.7234 |
+| gpt-4   | 0.8156 |
++---------+--------+
+```
+
+## Understanding the Results
+
+### Dataset Split
+
+The first table shows:
+- **#interactions**: Total feedback records (positive + negative)
+- **#positive**: Feedback indicating user interest (clicks, purchases, etc.)
+- **#negative**: Feedback indicating no interest or implicit negatives
+
+### Performance Metrics
+
+**GAUC (Group AUC)** measures ranking quality:
+- **Range**: 0.0 to 1.0
+- **0.5**: Random ranking (no better than chance)
+- **> 0.5**: Better than random
+- **> 0.7**: Good performance
+- **> 0.8**: Excellent performance
+
+GAUC is computed by:
+1. Calculating AUC for each user individually
+2. Weighting by the number of candidates per user
+3. Averaging across all users
+
+This metric accounts for the fact that some users may have more test candidates than others.
+
+## User-Level AUC Export
+
+When `--user-auc` is enabled, CSV files are created with columns:
+
+| Column | Description |
+|--------|-------------|
+| Feedback | Number of positive feedback items in training set for this user |
+| Candidates | Number of test candidates (positive + negative) for this user |
+| AUC | AUC score for this specific user |
+
+This helps identify:
+- How model performance varies by user activity level
+- Users where the model performs poorly
+- Optimal context size for your dataset
+
+## Performance Considerations
+
+- **LLM evaluation is slow** as it makes API calls for each user
+- Use `--jobs` to control parallelism (too high may hit API rate limits)
+- AFM training and evaluation runs in parallel with LLM evaluation
+- Only users with:
+  - At least one positive feedback in training
+  - At least one test candidate
+  - Context size ≤ `recommend.context_size`
+  
+  ...are included in evaluation
+
+## Troubleshooting
+
+### "Failed to load config"
+
+Ensure your config file path is correct and the file is valid TOML/YAML.
+
+### "Failed to open data client"
+
+Verify database connection settings and ensure the database is accessible.
+
+### "Failed to create chat ranker"
+
+Check that:
+- LLM API credentials are correct
+- `reranker_api.model` is specified
+- Query and document templates are valid
+
+### Low GAUC Scores
+
+If both models score poorly:
+- Check data quality (enough positive/negative examples?)
+- Verify feedback types are correct
+- Ensure item metadata is populated for LLM templates

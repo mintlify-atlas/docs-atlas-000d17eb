@@ -1,0 +1,621 @@
+---
+title: Architecture
+description: Understanding Gorse's distributed architecture with master, worker, and server nodes
+---
+
+Gorse is designed as a single-node training and distributed prediction recommender system. This architecture enables scalable recommendation generation while keeping the complexity manageable.
+
+## Architecture Overview
+
+<img src="https://github.com/gorse-io/docs/blob/main/src/img/cluster.drawio.svg?raw=true" alt="Gorse Architecture" />
+
+Gorse's architecture consists of three types of nodes:
+
+<CardGroup cols={3}>
+  <Card title="Master Node" icon="crown">
+    Coordinates the cluster, trains models, and manages configuration
+  </Card>
+  <Card title="Worker Nodes" icon="gears">
+    Generate offline recommendations for users in parallel
+  </Card>
+  <Card title="Server Nodes" icon="server">
+    Serve RESTful APIs and handle real-time recommendation requests
+  </Card>
+</CardGroup>
+
+## Storage Architecture
+
+Gorse separates data storage and cache storage for optimal performance:
+
+### Data Store
+
+Persistent storage for long-term data:
+- **Items**: Product catalog, content library, etc.
+- **Users**: User profiles and attributes
+- **Feedback**: User-item interactions (clicks, purchases, ratings)
+
+**Supported Databases:**
+- MySQL
+- PostgreSQL
+- MongoDB
+- ClickHouse
+- SQLite (development only)
+
+### Cache Store
+
+Fast storage for frequently accessed data:
+- **Recommendations**: Pre-computed recommendation lists
+- **Intermediate Results**: Cached computation results
+- **Model Predictions**: Real-time prediction cache
+
+**Supported Databases:**
+- Redis (recommended)
+- MySQL
+- PostgreSQL
+- MongoDB
+- SQLite (development only)
+
+<Note>
+For production deployments, use Redis for cache storage and a SQL/NoSQL database for data storage.
+</Note>
+
+## Node Responsibilities
+
+### Master Node
+
+The master node is the brain of the Gorse cluster and has a single instance.
+
+**Key Responsibilities:**
+
+<AccordionGroup>
+  <Accordion title="Model Training">
+    - Trains collaborative filtering models periodically
+    - Performs hyperparameter optimization
+    - Evaluates model performance
+    - Manages early stopping and checkpointing
+
+    ```go
+    // From cmd/gorse-master/main.go
+    m := master.NewMaster(conf, cachePath, false, configPath)
+    m.Serve()  // Starts training loop
+    ```
+  </Accordion>
+
+  <Accordion title="Non-Personalized Recommendations">
+    - Generates leaderboards (popular, trending, latest)
+    - Evaluates custom scoring functions
+    - Applies time-based filters
+    - Updates periodically based on configuration
+  </Accordion>
+
+  <Accordion title="Configuration Management">
+    - Loads and validates configuration from TOML file
+    - Distributes configuration to worker and server nodes
+    - Hot-reloads configuration changes
+    - Manages feature flags and A/B testing settings
+  </Accordion>
+
+  <Accordion title="Cluster Membership">
+    - Registers and monitors worker nodes
+    - Registers and monitors server nodes
+    - Performs health checks
+    - Handles node failures and recovery
+  </Accordion>
+
+  <Accordion title="Dashboard and Admin APIs">
+    - Serves web dashboard for monitoring
+    - Provides admin APIs for data import/export
+    - Exposes system metrics and statistics
+    - Handles authentication and authorization
+  </Accordion>
+</AccordionGroup>
+
+**Ports:**
+
+- **8086** (gRPC): Internal cluster communication with worker and server nodes
+- **8088** (HTTP): Dashboard, admin APIs, and metrics
+
+**Starting the Master:**
+
+```bash
+gorse-master --config /etc/gorse/config.toml
+
+# Or with Docker
+docker run -d \
+  --name gorse-master \
+  -p 8086:8086 \
+  -p 8088:8088 \
+  -v ${PWD}/config.toml:/etc/gorse/config.toml \
+  zhenghaoz/gorse-master \
+  -c /etc/gorse/config.toml
+```
+
+**Configuration Options:**
+
+```toml
+[master]
+port = 8086              # gRPC port
+host = "0.0.0.0"          # gRPC host
+http_port = 8088         # Dashboard port
+http_host = "0.0.0.0"    # Dashboard host
+n_jobs = 4               # Parallel jobs for training
+meta_timeout = "10s"     # Metadata timeout
+```
+
+### Server Node
+
+Server nodes handle all client-facing API requests and can be scaled horizontally.
+
+**Key Responsibilities:**
+
+<AccordionGroup>
+  <Accordion title="RESTful API">
+    - Serves recommendation endpoints
+    - Handles CRUD operations for users, items, and feedback
+    - Provides search and filtering capabilities
+    - Returns cached or real-time recommendations
+
+    ```bash
+    # Example API endpoints served by server nodes
+    GET  /api/recommend/:user-id          # Get recommendations
+    GET  /api/item/:item-id/neighbors     # Item similarity
+    POST /api/feedback                     # Insert feedback
+    GET  /api/latest                       # Latest items
+    GET  /api/popular                      # Popular items
+    ```
+  </Accordion>
+
+  <Accordion title="Real-Time Recommendations">
+    - Combines multiple recommendation sources
+    - Applies business rules and filters
+    - Performs online personalization using recent feedback
+    - Implements fallback strategies when cache is empty
+  </Accordion>
+
+  <Accordion title="Cache Management">
+    - Fetches pre-computed recommendations from cache store
+    - Manages cache expiration and refresh
+    - Implements cache warming strategies
+    - Handles cache misses gracefully
+  </Accordion>
+</AccordionGroup>
+
+**Ports:**
+
+- **8087** (HTTP): RESTful APIs and Prometheus metrics
+
+**Starting a Server:**
+
+```bash
+gorse-server \
+  --master-host 127.0.0.1 \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8087
+
+# Or with Docker
+docker run -d \
+  --name gorse-server \
+  -p 8087:8087 \
+  zhenghaoz/gorse-server \
+  --master-host <master-ip> \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8087
+```
+
+**Horizontal Scaling:**
+
+Run multiple server instances behind a load balancer:
+
+```bash
+# Server 1
+gorse-server --master-host master-ip --http-port 8087
+
+# Server 2
+gorse-server --master-host master-ip --http-port 8087
+
+# Server 3
+gorse-server --master-host master-ip --http-port 8087
+```
+
+Configure your load balancer (nginx, HAProxy, AWS ELB) to distribute traffic across servers.
+
+### Worker Node
+
+Worker nodes perform batch recommendation generation and can be scaled horizontally.
+
+**Key Responsibilities:**
+
+<AccordionGroup>
+  <Accordion title="Offline Recommendation Generation">
+    - Generates personalized recommendations for each user
+    - Processes users in parallel batches
+    - Stores results in cache store
+    - Respects cache expiration settings
+
+    The worker continuously iterates through users and updates their recommendations:
+
+    ```
+    For each user:
+      1. Check if recommendations are expired
+      2. If expired:
+         - Fetch user's recent feedback
+         - Apply collaborative filtering model
+         - Combine with item-to-item recommendations
+         - Apply ranker if configured
+         - Store top N items in cache
+    ```
+  </Accordion>
+
+  <Accordion title="Item-to-Item Similarity">
+    - Computes item similarity based on:
+      - Embedding distance (for multimodal content)
+      - Common tags/categories
+      - Common users who interacted
+    - Updates similarity cache periodically
+  </Accordion>
+
+  <Accordion title="User-to-User Similarity">
+    - Computes user similarity based on:
+      - Embedding distance
+      - Common tags/attributes
+      - Common items interacted with
+    - Used for user-to-user recommendations
+  </Accordion>
+
+  <Accordion title="Metrics Export">
+    - Exports Prometheus metrics
+    - Tracks processing speed
+    - Reports cache hit rates
+    - Monitors job queue status
+  </Accordion>
+</AccordionGroup>
+
+**Ports:**
+
+- **8089** (HTTP): Prometheus metrics export
+
+**Starting a Worker:**
+
+```bash
+gorse-worker \
+  --master-host 127.0.0.1 \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8089 \
+  --jobs 4  # Number of parallel jobs
+
+# Or with Docker
+docker run -d \
+  --name gorse-worker \
+  -p 8089:8089 \
+  zhenghaoz/gorse-worker \
+  --master-host <master-ip> \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8089 \
+  --jobs 4
+```
+
+**Worker Configuration:**
+
+```bash
+# Control parallel jobs (CPU cores)
+--jobs 8
+
+# Control check interval for user updates
+--interval 1m
+
+# SSL configuration for secure cluster communication
+--ssl-ca /path/to/ca.crt
+--ssl-cert /path/to/client.crt
+--ssl-key /path/to/client.key
+```
+
+**Horizontal Scaling:**
+
+Add more workers to process users faster:
+
+```bash
+# Worker 1 (4 parallel jobs)
+gorse-worker --master-host master-ip --jobs 4 --http-port 8089
+
+# Worker 2 (4 parallel jobs)
+gorse-worker --master-host master-ip --jobs 4 --http-port 8090
+
+# Worker 3 (8 parallel jobs)
+gorse-worker --master-host master-ip --jobs 8 --http-port 8091
+```
+
+Workers automatically coordinate through the master node to avoid duplicate work.
+
+## Communication Flow
+
+### Node Registration
+
+<Steps>
+  <Step title="Node Startup">
+    Worker or server node starts and reads master connection details from command-line arguments
+  </Step>
+  <Step title="gRPC Connection">
+    Node establishes gRPC connection to master node on port 8086
+  </Step>
+  <Step title="Registration">
+    Node registers itself with the master, providing its capabilities and address
+  </Step>
+  <Step title="Configuration Sync">
+    Master sends current configuration to the node
+  </Step>
+  <Step title="Health Checks">
+    Master periodically pings the node to verify it's alive
+  </Step>
+</Steps>
+
+### Recommendation Request Flow
+
+<Steps>
+  <Step title="Client Request">
+    Client application sends GET request to server node:
+    ```
+    GET http://server:8087/api/recommend/user123?n=10
+    ```
+  </Step>
+  <Step title="Cache Lookup">
+    Server checks cache store for pre-computed recommendations for user123
+  </Step>
+  <Step title="Cache Hit">
+    If recommendations exist and haven't expired:
+    - Return top N items directly
+    - Apply any real-time filters
+    - Response time: &lt;10ms
+  </Step>
+  <Step title="Cache Miss">
+    If recommendations don't exist or expired:
+    - Use fallback recommenders (latest, popular)
+    - Optionally trigger worker to update cache
+    - Response time: 50-200ms
+  </Step>
+  <Step title="Response">
+    Server returns JSON array of item IDs to client
+  </Step>
+</Steps>
+
+### Worker Recommendation Generation
+
+<Steps>
+  <Step title="User Iteration">
+    Worker fetches a batch of users from the data store
+  </Step>
+  <Step title="Expiration Check">
+    For each user, check if cached recommendations are expired
+  </Step>
+  <Step title="Recommendation Generation">
+    If expired:
+    - Fetch user's recent feedback (last N interactions)
+    - Apply collaborative filtering model
+    - Fetch item-to-item recommendations for user's items
+    - Fetch user-to-user recommendations
+    - Combine all sources with configured weights
+    - Apply ranker model if configured
+  </Step>
+  <Step title="Cache Update">
+    Store top N recommendations in cache store with expiration time
+  </Step>
+  <Step title="Next User">
+    Move to next user and repeat
+  </Step>
+</Steps>
+
+## Deployment Architectures
+
+### Single Node (Development)
+
+Use `gorse-in-one` for development and testing:
+
+```bash
+docker run -p 8088:8088 zhenghaoz/gorse-in-one \
+  --config /etc/gorse/config.toml
+```
+
+All components run in a single process:
+- Master: model training and coordination
+- Worker: recommendation generation
+- Server: API serving
+
+### Small Deployment (< 100K users)
+
+```
+┌─────────────┐
+│   Master    │  (1 instance)
+│   :8086     │
+│   :8088     │
+└─────────────┘
+       │
+       ├─────────────┬─────────────┐
+       │             │             │
+┌─────────────┐ ┌─────────────┐ ┌─────────────┐
+│   Server    │ │   Server    │ │   Worker    │
+│   :8087     │ │   :8087     │ │   :8089     │
+└─────────────┘ └─────────────┘ └─────────────┘
+       │             │
+   Load Balancer
+```
+
+- 1 master node
+- 2+ server nodes (behind load balancer)
+- 1-2 worker nodes
+- Shared Redis and MySQL/PostgreSQL
+
+### Medium Deployment (100K - 1M users)
+
+```
+┌─────────────┐
+│   Master    │  (1 instance, high memory)
+│   :8086     │
+│   :8088     │
+└─────────────┘
+       │
+       ├─────────┬─────────┬─────────┬─────────┐
+       │         │         │         │         │
+┌───────────┐ ┌───────────┐ ┌───────────┐ ┌───────────┐
+│  Server   │ │  Server   │ │  Worker   │ │  Worker   │
+│  :8087    │ │  :8087    │ │  :8089    │ │  :8089    │
+└───────────┘ └───────────┘ └───────────┘ └───────────┘
+                              ┌───────────┐
+                              │  Worker   │
+                              │  :8089    │
+                              └───────────┘
+```
+
+- 1 master node (4-8 cores, 16-32GB RAM)
+- 3+ server nodes (2-4 cores each)
+- 3+ worker nodes (4-8 cores each)
+- Redis cluster for cache
+- MySQL/PostgreSQL replica set
+
+### Large Deployment (> 1M users)
+
+```
+┌─────────────┐     ┌─────────────┐
+│   Master    │────▶│   Redis     │
+│   :8086     │     │   Cluster   │
+│   :8088     │     └─────────────┘
+└─────────────┘     ┌─────────────┐
+       │            │  PostgreSQL │
+       │            │   Cluster   │
+       │            └─────────────┘
+       ├──────┬──────┬──────┬──────┬──────┐
+       │      │      │      │      │      │
+┌─────────┐ ... ┌─────────┐ ... ┌─────────┐
+│ Server  │     │ Server  │     │ Worker  │
+│ (×10)   │     │ (×10)   │     │ (×20)   │
+└─────────┘     └─────────┘     └─────────┘
+```
+
+- 1 master node (high-performance instance)
+- 10+ server nodes (auto-scaling group)
+- 20+ worker nodes (auto-scaling group)
+- Redis cluster (5+ nodes)
+- PostgreSQL/MySQL cluster with read replicas
+- Optional: ClickHouse for analytics
+
+## SSL/TLS Configuration
+
+Secure cluster communication with SSL:
+
+```toml
+[master]
+ssl_mode = true
+ssl_ca = "/path/to/ca.crt"
+ssl_cert = "/path/to/master.crt"
+ssl_key = "/path/to/master.key"
+```
+
+```bash
+# Start server with SSL
+gorse-server \
+  --master-host master-ip \
+  --master-port 8086 \
+  --ssl-ca /path/to/ca.crt \
+  --ssl-cert /path/to/client.crt \
+  --ssl-key /path/to/client.key
+
+# Start worker with SSL
+gorse-worker \
+  --master-host master-ip \
+  --master-port 8086 \
+  --ssl-ca /path/to/ca.crt \
+  --ssl-cert /path/to/client.crt \
+  --ssl-key /path/to/client.key
+```
+
+## Monitoring and Observability
+
+### Prometheus Metrics
+
+Each node exposes Prometheus metrics:
+
+```bash
+# Master metrics
+curl http://master:8088/metrics
+
+# Server metrics
+curl http://server:8087/metrics
+
+# Worker metrics
+curl http://worker:8089/metrics
+```
+
+**Key Metrics:**
+
+- `gorse_cache_hit_rate`: Recommendation cache hit rate
+- `gorse_recommendation_latency`: API response time
+- `gorse_workers_active`: Number of active workers
+- `gorse_model_fit_time`: Training duration
+- `gorse_users_processed`: Users processed by workers
+
+### Distributed Tracing
+
+Enable OpenTelemetry tracing:
+
+```toml
+[tracing]
+enable_tracing = true
+exporter = "otlp"  # or "zipkin", "otlphttp"
+collector_endpoint = "http://jaeger:4317"
+sampler = "ratio"
+ratio = 0.1  # Sample 10% of requests
+```
+
+Trace recommendation requests across server and worker nodes.
+
+## High Availability
+
+### Master Node HA
+
+The master node is currently a single point of failure. For high availability:
+
+1. Run master in a container orchestrator (Kubernetes, Docker Swarm)
+2. Use health checks to auto-restart on failure
+3. Store configuration in version control
+4. Regular database backups
+
+### Server Node HA
+
+- Run multiple server instances
+- Use load balancer with health checks
+- Implement circuit breakers in clients
+- Auto-scaling based on CPU/memory
+
+### Worker Node HA
+
+- Workers are stateless and can fail safely
+- Add more workers to process users faster
+- Master automatically redistributes work on failure
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration Reference" icon="sliders" href="/deployment/configuration">
+    Detailed configuration options for all components
+  </Card>
+  <Card title="Deployment Options" icon="rocket" href="/deployment/distributed">
+    Deploy Gorse in production
+  </Card>
+  <Card title="Monitoring" icon="chart-line" href="/operations/monitoring">
+    Set up metrics and alerts
+  </Card>
+  <Card title="Storage Backends" icon="database" href="/operations/storage-backends">
+    Configure database connections
+  </Card>
+  <Card title="Optimization" icon="gauge-high" href="/advanced/optimization">
+    Optimize Gorse with hyperparameter tuning
+  </Card>
+  <Card title="Dashboard" icon="chart-line" href="/operations/dashboard">
+    Use the GUI dashboard for monitoring
+  </Card>
+  <Card title="Security" icon="shield" href="/operations/security">
+    Security best practices and configuration
+  </Card>
+</CardGroup>

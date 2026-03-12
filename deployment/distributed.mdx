@@ -1,0 +1,529 @@
+---
+title: Distributed Deployment
+description: Deploy Gorse as a distributed cluster with separate master, worker, and server nodes
+---
+
+# Distributed Deployment
+
+For production environments and large-scale deployments, Gorse supports a distributed architecture where master, worker, and server nodes run as separate processes. This allows for horizontal scaling and better resource utilization.
+
+## Architecture Overview
+
+A distributed Gorse cluster consists of three types of nodes:
+
+- **Master Node**: Manages cluster coordination, model training scheduling, and serves the dashboard
+- **Worker Nodes**: Execute model training and offline recommendation generation (horizontally scalable)
+- **Server Nodes**: Handle real-time API requests and serve recommendations (horizontally scalable)
+
+```
+┌─────────────┐
+│   Master    │  Port 8086 (gRPC), 8088 (HTTP)
+└──────┬──────┘
+       │
+       ├─────────┬─────────┐
+       │         │         │
+   ┌───▼───┐ ┌──▼────┐ ┌──▼────┐
+   │Worker │ │Worker │ │Worker │  Port 8089 (metrics)
+   └───────┘ └───────┘ └───────┘
+       │         │         │
+   ┌───▼───┐ ┌──▼────┐ ┌──▼────┐
+   │Server │ │Server │ │Server │  Port 8087 (API)
+   └───────┘ └───────┘ └───────┘
+```
+
+## Prerequisites
+
+- Production-grade database (MySQL, PostgreSQL, MongoDB, or ClickHouse)
+- Redis cluster for cache (recommended)
+- Load balancer (for multiple server nodes)
+- Shared storage or blob storage (S3, GCS, Azure Blob) for model files
+
+## Node Binaries
+
+Download the appropriate binaries for your platform:
+
+```bash
+wget https://github.com/gorse-io/gorse/releases/latest/download/gorse_linux_amd64.zip
+unzip gorse_linux_amd64.zip
+```
+
+You'll have three executables:
+- `gorse-master`
+- `gorse-worker` 
+- `gorse-server`
+
+## Configuration File
+
+All nodes share the same configuration file. Create `/etc/gorse/config.toml`:
+
+```toml config.toml
+[database]
+# Use Redis cluster for cache in production
+cache_store = "redis://redis-master:6379/0"
+
+# Use MySQL, PostgreSQL, or ClickHouse for data
+data_store = "mysql://gorse:gorse_pass@tcp(mysql-host:3306)/gorse"
+
+[database.mysql]
+isolation_level = "READ-UNCOMMITTED"
+max_open_conns = 64
+max_idle_conns = 64
+conn_max_lifetime = "5m"
+
+[master]
+# gRPC port for worker/server communication
+port = 8086
+host = "0.0.0.0"
+
+# HTTP port for dashboard and metrics
+http_port = 8088
+http_host = "0.0.0.0"
+
+# CORS settings for dashboard
+http_cors_domains = [".*"]
+http_cors_methods = ["GET", "POST", "PUT", "DELETE", "PATCH"]
+
+# Number of jobs (set to CPU cores)
+n_jobs = 8
+
+# Cluster metadata timeout
+meta_timeout = "10s"
+
+# Dashboard authentication
+dashboard_user_name = "admin"
+dashboard_password = "secure_password_here"
+
+# Admin API key (required for some admin operations)
+admin_api_key = "your_secret_admin_key"
+
+[server]
+# API key for client authentication (optional)
+api_key = "your_api_key_here"
+
+# Default number of recommendations
+default_n = 10
+
+# Clock error tolerance in distributed systems
+clock_error = "5s"
+
+# Auto-insert users and items
+auto_insert_user = true
+auto_insert_item = true
+
+# Server-side cache expiration
+cache_expire = "10s"
+
+[recommend]
+cache_size = 1000
+cache_expire = "72h"
+context_size = 100
+active_user_ttl = 30
+
+[recommend.data_source]
+positive_feedback_types = ["star", "like", "purchase"]
+read_feedback_types = ["read", "view"]
+positive_feedback_ttl = 0
+item_ttl = 0
+
+[recommend.collaborative]
+type = "mf"
+fit_period = "60m"
+fit_epoch = 100
+optimize_period = "360m"
+optimize_trials = 10
+
+[recommend.collaborative.early_stopping]
+patience = 10
+
+[recommend.ranker]
+type = "fm"
+cache_expire = "120h"
+recommenders = ["latest", "collaborative"]
+fit_period = "60m"
+fit_epoch = 100
+optimize_period = "360m"
+optimize_trials = 10
+
+[blob]
+# Use shared storage for model files
+# Options: s3://bucket/path, gs://bucket/path, az://container/path, /local/path
+uri = "s3://my-gorse-bucket/models"
+
+[blob.s3]
+endpoint = "s3.amazonaws.com"
+access_key_id = "YOUR_ACCESS_KEY"
+secret_access_key = "YOUR_SECRET_KEY"
+```
+
+## Deploying the Master Node
+
+<Steps>
+
+<Step title="Create systemd service">
+
+Create `/etc/systemd/system/gorse-master.service`:
+
+```ini
+[Unit]
+Description=Gorse Master Node
+After=network.target mysql.service redis.service
+
+[Service]
+Type=simple
+User=gorse
+Group=gorse
+WorkingDirectory=/opt/gorse
+ExecStart=/opt/gorse/gorse-master \
+  --config /etc/gorse/config.toml \
+  --log-path /var/log/gorse/master.log \
+  --cache-path /var/lib/gorse/master
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+</Step>
+
+<Step title="Start the master node">
+
+```bash
+sudo systemctl enable gorse-master
+sudo systemctl start gorse-master
+sudo systemctl status gorse-master
+```
+
+</Step>
+
+<Step title="Verify master is running">
+
+Check the dashboard at:
+```
+http://<master-host>:8088/
+```
+
+Check metrics endpoint:
+```bash
+curl http://<master-host>:8088/metrics
+```
+
+</Step>
+
+</Steps>
+
+## Deploying Worker Nodes
+
+<Steps>
+
+<Step title="Create systemd service">
+
+Create `/etc/systemd/system/gorse-worker.service`:
+
+```ini
+[Unit]
+Description=Gorse Worker Node
+After=network.target gorse-master.service
+
+[Service]
+Type=simple
+User=gorse
+Group=gorse
+WorkingDirectory=/opt/gorse
+ExecStart=/opt/gorse/gorse-worker \
+  --master-host master-host \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8089 \
+  --jobs 8 \
+  --log-path /var/log/gorse/worker.log \
+  --cache-path /var/lib/gorse/worker_cache.data
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+</Step>
+
+<Step title="Start worker nodes">
+
+```bash
+sudo systemctl enable gorse-worker
+sudo systemctl start gorse-worker
+sudo systemctl status gorse-worker
+```
+
+Deploy multiple worker instances on different machines for scalability.
+
+</Step>
+
+<Step title="Verify workers connected">
+
+Check the master dashboard to see connected workers in the cluster overview.
+
+</Step>
+
+</Steps>
+
+## Deploying Server Nodes
+
+<Steps>
+
+<Step title="Create systemd service">
+
+Create `/etc/systemd/system/gorse-server.service`:
+
+```ini
+[Unit]
+Description=Gorse Server Node
+After=network.target gorse-master.service
+
+[Service]
+Type=simple
+User=gorse
+Group=gorse
+WorkingDirectory=/opt/gorse
+ExecStart=/opt/gorse/gorse-server \
+  --master-host master-host \
+  --master-port 8086 \
+  --http-host 0.0.0.0 \
+  --http-port 8087 \
+  --log-path /var/log/gorse/server.log \
+  --cache-path /var/lib/gorse/server_cache.data
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+</Step>
+
+<Step title="Start server nodes">
+
+```bash
+sudo systemctl enable gorse-server
+sudo systemctl start gorse-server
+sudo systemctl status gorse-server
+```
+
+Deploy multiple server instances for high availability and load distribution.
+
+</Step>
+
+<Step title="Configure load balancer">
+
+Set up a load balancer (nginx, HAProxy, or cloud load balancer) to distribute traffic across server nodes:
+
+**nginx example:**
+
+```nginx
+upstream gorse_servers {
+    least_conn;
+    server server1:8087;
+    server server2:8087;
+    server server3:8087;
+}
+
+server {
+    listen 80;
+    server_name api.gorse.example.com;
+
+    location / {
+        proxy_pass http://gorse_servers;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+</Step>
+
+</Steps>
+
+## SSL/TLS Configuration
+
+For secure communication between nodes, enable SSL:
+
+<Steps>
+
+<Step title="Generate certificates">
+
+```bash
+# Generate CA certificate
+openssl genrsa -out ca.key 4096
+openssl req -new -x509 -key ca.key -out ca.crt -days 3650
+
+# Generate server certificate
+openssl genrsa -out server.key 4096
+openssl req -new -key server.key -out server.csr
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 365
+```
+
+</Step>
+
+<Step title="Configure master node">
+
+Update `config.toml`:
+
+```toml
+[master]
+ssl_mode = true
+ssl_ca = "/etc/gorse/certs/ca.crt"
+ssl_cert = "/etc/gorse/certs/server.crt"
+ssl_key = "/etc/gorse/certs/server.key"
+```
+
+</Step>
+
+<Step title="Configure worker and server nodes">
+
+Add SSL flags to the service files:
+
+```bash
+--ssl-ca /etc/gorse/certs/ca.crt \
+--ssl-cert /etc/gorse/certs/server.crt \
+--ssl-key /etc/gorse/certs/server.key
+```
+
+</Step>
+
+</Steps>
+
+## Scaling Guidelines
+
+### Worker Nodes
+
+- **CPU-intensive**: Model training and optimization
+- **Scale based on**: Training frequency, model complexity, data size
+- **Recommendation**: 1 worker per 1M users for hourly training
+
+### Server Nodes
+
+- **I/O-intensive**: Handle API requests and database queries
+- **Scale based on**: Request rate, response time requirements
+- **Recommendation**: 1 server per 1000 requests/second
+
+### Resource Requirements
+
+| Component | CPU | Memory | Disk |
+|-----------|-----|--------|------|
+| Master | 4 cores | 8 GB | 50 GB |
+| Worker | 8 cores | 16 GB | 100 GB |
+| Server | 4 cores | 8 GB | 50 GB |
+
+## Monitoring and Observability
+
+### Prometheus Metrics
+
+Each node exposes metrics:
+- **Master**: `http://<master>:8088/metrics`
+- **Worker**: `http://<worker>:8089/metrics`
+- **Server**: `http://<server>:8087/metrics`
+
+### Key Metrics
+
+```yaml
+# Cluster health
+gorse_master_nodes_total{type="worker"}
+gorse_master_nodes_total{type="server"}
+
+# Model training
+gorse_model_fit_duration_seconds
+gorse_model_last_fit_timestamp
+
+# API performance
+gorse_api_request_duration_seconds
+gorse_api_requests_total
+
+# Cache performance
+gorse_cache_hit_rate
+gorse_cache_size_bytes
+```
+
+### Distributed Tracing
+
+Enable tracing in `config.toml`:
+
+```toml
+[tracing]
+enable_tracing = true
+exporter = "otlp"
+collector_endpoint = "http://jaeger:4317"
+sampler = "ratio"
+ratio = 0.1
+```
+
+## High Availability Setup
+
+### Database Replication
+
+- Use MySQL replication or PostgreSQL streaming replication
+- Configure read replicas for data store
+- Use Redis Sentinel or Redis Cluster for cache
+
+### Master Node HA
+
+While only one master is active, use process managers for automatic restart:
+
+```bash
+# systemd handles restart automatically
+sudo systemctl enable gorse-master
+```
+
+For true HA, consider:
+- Running master in Kubernetes with replica set
+- Using external coordination service (etcd, Consul)
+- Implementing custom failover scripts
+
+## Troubleshooting
+
+### Workers not connecting to master
+
+1. Check network connectivity:
+   ```bash
+   telnet <master-host> 8086
+   ```
+
+2. Verify master is listening:
+   ```bash
+   netstat -tuln | grep 8086
+   ```
+
+3. Check SSL configuration matches on both sides
+
+4. Review worker logs:
+   ```bash
+   sudo journalctl -u gorse-worker -f
+   ```
+
+### Servers not connecting to master
+
+Same steps as workers, check port 8086 connectivity.
+
+### Model training not starting
+
+1. Check if workers are connected in dashboard
+2. Verify blob storage configuration and permissions
+3. Check worker resource availability (CPU, memory)
+4. Review master logs for scheduling errors
+
+### Inconsistent recommendations across servers
+
+1. Verify all servers use the same cache store
+2. Check `cache_expire` settings
+3. Ensure model files are accessible to all servers
+4. Check clock synchronization (NTP) across nodes
+
+## Kubernetes Deployment
+
+For Kubernetes deployments, see the [Docker deployment guide](/deployment/docker) which includes Kubernetes manifests and Helm charts.
+
+## Next Steps
+
+- [Configure advanced settings](/deployment/configuration)
+- [Set up monitoring and alerting](/operations/monitoring)
+- [Deploy with Docker Compose](/deployment/docker)

@@ -1,0 +1,454 @@
+---
+title: Collaborative Filtering
+description: Matrix factorization algorithms for personalized recommendations
+---
+
+Collaborative filtering (CF) predicts user preferences by learning from collective user-item interaction patterns. Gorse implements matrix factorization, the most effective CF technique.
+
+## How It Works
+
+Collaborative filtering factorizes the user-item feedback matrix into two lower-dimensional matrices:
+
+```
+R ≈ U × I^T
+```
+
+Where:
+- **R**: User-item feedback matrix (sparse)
+- **U**: User latent factors (users × k dimensions)
+- **I**: Item latent factors (items × k dimensions)
+- **k**: Number of latent dimensions (hyperparameter)
+
+**Prediction Formula:**
+```
+score(user, item) = dot(user_vector, item_vector)
+```
+
+## Configuration
+
+```toml
+[recommend.collaborative]
+type = "mf"              # Matrix factorization
+fit_period = "60m"       # Retrain every 60 minutes
+fit_epoch = 100          # Training epochs per fit
+optimize_period = "24h"  # Hyperparameter tuning frequency
+optimize_trials = 10     # Number of Optuna trials
+
+[recommend.collaborative.early_stopping]
+patience = 5             # Stop if no improvement for 5 epochs
+```
+
+### Configuration Parameters
+
+- **type**: `"mf"` (matrix factorization) or `"none"` (disabled)
+- **fit_period**: How often to retrain the model
+- **fit_epoch**: Number of training epochs per fit
+- **optimize_period**: Frequency of hyperparameter search (0 = disable)
+- **optimize_trials**: Optuna trials for hyperparameter tuning
+- **early_stopping.patience**: Epochs to wait before stopping if validation score doesn't improve
+
+## Matrix Factorization Algorithm
+
+### Training Process
+
+<Steps>
+  <Step title="Data Preparation">
+    Loads positive feedback (configured via `positive_feedback_types`) into sparse matrix format.
+    
+    ```toml
+    [recommend.data_source]
+    positive_feedback_types = ["purchase", "like", "rating > 3"]
+    ```
+  </Step>
+  
+  <Step title="Initialization">
+    Randomly initializes user and item latent vectors using Gaussian distribution.
+  </Step>
+  
+  <Step title="Optimization">
+    Uses stochastic gradient descent (SGD) to minimize prediction error on observed feedback.
+  </Step>
+  
+  <Step title="Validation">
+    Evaluates model on held-out test set using NDCG, Precision, and Recall metrics.
+  </Step>
+  
+  <Step title="Early Stopping">
+    Stops training if validation metrics don't improve for `patience` epochs.
+  </Step>
+</Steps>
+
+### Loss Function
+
+Gorse optimizes Bayesian Personalized Ranking (BPR) loss:
+
+```
+L = Σ -log(σ(score(u, i+) - score(u, i-))) + λ||Θ||²
+```
+
+Where:
+- **u**: User
+- **i+**: Positive item (user interacted with)
+- **i-**: Negative item (randomly sampled)
+- **σ**: Sigmoid function
+- **λ**: Regularization coefficient
+- **Θ**: Model parameters
+
+### Hyperparameters
+
+Optuna automatically tunes:
+
+<AccordionGroup>
+  <Accordion title="Learning Rate">
+    Controls gradient descent step size.
+    
+    **Search Range:** `0.001` to `0.1` (log scale)
+    
+    **Impact:** Higher = faster convergence but risk of instability
+  </Accordion>
+  
+  <Accordion title="Regularization">
+    Prevents overfitting by penalizing large parameter values.
+    
+    **Search Range:** `0.001` to `0.1` (log scale)
+    
+    **Impact:** Higher = more generalization, lower training accuracy
+  </Accordion>
+  
+  <Accordion title="Latent Factors (k)">
+    Dimensionality of user/item embeddings.
+    
+    **Search Range:** `8` to `128`
+    
+    **Impact:** Higher = more expressive but slower and more prone to overfitting
+  </Accordion>
+  
+  <Accordion title="Initialization StdDev">
+    Standard deviation for random initialization.
+    
+    **Search Range:** `0.001` to `0.1` (log scale)
+    
+    **Impact:** Affects training stability and convergence speed
+  </Accordion>
+</AccordionGroup>
+
+## Implementation Details
+
+### Model Structure
+
+```go
+// Source: model/cf/model.go
+type BaseMatrixFactorization struct {
+    UserIndex       *dataset.FreqDict  // User ID to index mapping
+    ItemIndex       *dataset.FreqDict  // Item ID to index mapping
+    UserPredictable *bitset.BitSet     // Users with training feedback
+    ItemPredictable *bitset.BitSet     // Items with training feedback
+    UserFactor      [][]float32        // User latent vectors (U)
+    ItemFactor      [][]float32        // Item latent vectors (I)
+}
+```
+
+### Prediction
+
+```go
+func (model *BaseMatrixFactorization) Predict(userId, itemId string) float32 {
+    userIndex := model.UserIndex.Id(userId)
+    itemIndex := model.ItemIndex.Id(itemId)
+    
+    if userIndex < 0 || itemIndex < 0 {
+        return 0.0  // Unknown user or item
+    }
+    
+    // Dot product of latent vectors
+    return floats.Dot(model.UserFactor[userIndex], model.ItemFactor[itemIndex])
+}
+```
+
+### HNSW Index for Fast Retrieval
+
+Gorse uses Hierarchical Navigable Small World (HNSW) graphs to find top-K items efficiently:
+
+```go
+// Source: logics/cf.go
+type MatrixFactorizationItems struct {
+    items     []string
+    index     *ann.HNSW[[]float32]  // Fast ANN search
+    dimension int
+}
+
+func (items *MatrixFactorizationItems) Search(userVector []float32, k int) []cache.Score {
+    // O(log N) nearest neighbor search instead of O(N) linear scan
+    neighbors := items.index.SearchVector(userVector, k, false)
+    return convertToScores(neighbors)
+}
+```
+
+This enables sub-millisecond retrieval even with millions of items.
+
+## Evaluation Metrics
+
+### NDCG (Normalized Discounted Cumulative Gain)
+
+Measures ranking quality with position-based discounting:
+
+```
+NDCG@K = DCG@K / IDCG@K
+```
+
+Where:
+- **DCG**: Cumulative gain with logarithmic position discount
+- **IDCG**: Ideal DCG (perfect ranking)
+- **Higher is better**: Range [0, 1]
+
+### Precision@K
+
+Fraction of top-K recommendations that are relevant:
+
+```
+Precision@K = (# relevant items in top-K) / K
+```
+
+### Recall@K
+
+Fraction of all relevant items found in top-K:
+
+```
+Recall@K = (# relevant items in top-K) / (# total relevant items)
+```
+
+### Score Structure
+
+```go
+type Score struct {
+    NDCG      float32
+    Precision float32
+    Recall    float32
+}
+```
+
+## Cold Start Handling
+
+### User Cold Start
+
+New users with no feedback cannot be predicted:
+
+```go
+func (model *BaseMatrixFactorization) IsUserPredictable(userIndex int32) bool {
+    return model.UserPredictable.Test(uint(userIndex))
+}
+```
+
+**Solution:** Fall back to non-personalized or item-to-item recommenders.
+
+### Item Cold Start
+
+New items with no feedback are not recommended:
+
+```go
+func (model *BaseMatrixFactorization) IsItemPredictable(itemIndex int32) bool {
+    return model.ItemPredictable.Test(uint(itemIndex))
+}
+```
+
+**Solution:** Use item-to-item recommenders based on item metadata.
+
+## Advanced Usage
+
+### Accessing Latent Factors
+
+Extract learned embeddings for downstream tasks:
+
+```go
+userVector := model.GetUserFactor(userIndex)  // []float32
+itemVector := model.GetItemFactor(itemIndex)  // []float32
+
+// Use for:
+// - Clustering users/items
+// - Transfer learning
+// - Feature engineering
+```
+
+### Model Persistence
+
+Gorse automatically saves and loads models:
+
+```go
+// Marshal to binary format
+func (model *BaseMatrixFactorization) Marshal(w io.Writer) error
+
+// Unmarshal from binary format
+func (model *BaseMatrixFactorization) Unmarshal(r io.Reader) error
+```
+
+Models are cached in the configured cache store (Redis, PostgreSQL, etc.).
+
+## Performance Tuning
+
+### Training Speed
+
+<Tabs>
+  <Tab title="Increase Jobs">
+    ```toml
+    [master]
+    n_jobs = 8  # Use more CPU cores for parallel training
+    ```
+  </Tab>
+  
+  <Tab title="Reduce Epochs">
+    ```toml
+    [recommend.collaborative]
+    fit_epoch = 50  # Train fewer epochs (may reduce quality)
+    ```
+  </Tab>
+  
+  <Tab title="Disable Optimization">
+    ```toml
+    [recommend.collaborative]
+    optimize_period = 0  # Skip hyperparameter tuning
+    ```
+  </Tab>
+  
+  <Tab title="Fewer Factors">
+    Manually set lower `n_factors` to reduce computation:
+    
+    ```toml
+    # In params (requires code modification)
+    n_factors = 32  # Default searches 8-128
+    ```
+  </Tab>
+</Tabs>
+
+### Recommendation Quality
+
+1. **More Training Data**: Collect more feedback
+2. **Higher Latent Factors**: Increase `k` (try 64-128)
+3. **Longer Training**: Increase `fit_epoch`
+4. **Better Hyperparameters**: More `optimize_trials`
+5. **Feedback Quality**: Use explicit feedback (ratings) over implicit (clicks)
+
+## Example Configuration
+
+### Minimal Setup
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["like"]
+
+[recommend.collaborative]
+type = "mf"
+fit_period = "1h"
+fit_epoch = 50
+```
+
+### Production Setup
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["purchase", "rating > 3"]
+positive_feedback_ttl = 180  # 6 months
+
+[recommend.collaborative]
+type = "mf"
+fit_period = "30m"       # Retrain every 30 minutes
+fit_epoch = 100          # Thorough training
+optimize_period = "12h"  # Tune hyperparameters twice daily
+optimize_trials = 20     # Extensive search
+
+[recommend.collaborative.early_stopping]
+patience = 10            # Wait longer for convergence
+
+[master]
+n_jobs = 16              # Use 16 cores for training
+```
+
+### High-Traffic E-commerce
+
+```toml
+[recommend.data_source]
+positive_feedback_types = ["purchase", "add_to_cart", "rating > 3"]
+read_feedback_types = ["view", "click"]
+positive_feedback_ttl = 90  # 3 months of purchase history
+
+[recommend.collaborative]
+type = "mf"
+fit_period = "15m"       # Very frequent retraining
+fit_epoch = 150          # Deep training
+optimize_period = "6h"   # Frequent tuning
+optimize_trials = 30     # Extensive optimization
+
+[recommend.collaborative.early_stopping]
+patience = 15
+
+[master]
+n_jobs = 32              # High parallelism
+
+[recommend.ranker]
+type = "fm"              # Combine with other recommenders
+recommenders = [
+  "collaborative",
+  "item-to-item/product_similar",
+  "non-personalized/trending"
+]
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Low NDCG/Precision">
+    **Causes:**
+    - Insufficient training data (< 10 interactions per user)
+    - Too few latent factors
+    - Poor hyperparameters
+    
+    **Solutions:**
+    - Collect more feedback
+    - Increase `optimize_trials`
+    - Manually set higher `n_factors`
+  </Accordion>
+  
+  <Accordion title="Training Takes Too Long">
+    **Causes:**
+    - Large dataset (millions of feedback)
+    - Too many epochs
+    - Single-threaded execution
+    
+    **Solutions:**
+    - Reduce `fit_epoch`
+    - Increase `master.n_jobs`
+    - Set `optimize_period = 0`
+    - Use sparse data sampling
+  </Accordion>
+  
+  <Accordion title="Model Not Updating">
+    **Causes:**
+    - `fit_period` too long
+    - Master node not running
+    - Insufficient new feedback
+    
+    **Solutions:**
+    - Decrease `fit_period`
+    - Check master node logs
+    - Verify feedback is being inserted
+  </Accordion>
+  
+  <Accordion title="Cold Start Users Get No Recommendations">
+    **Expected behavior** - CF requires feedback to learn preferences.
+    
+    **Solution:** Configure fallback recommenders:
+    ```toml
+    [recommend.fallback]
+    recommenders = [
+      "non-personalized/trending",
+      "item-to-item/popular_similar",
+      "latest"
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+- [Recommenders](/concepts/recommenders) - Other recommender types
+- [Rankers](/concepts/rankers) - Combining CF with other signals
+- [Data Model](/concepts/data-model) - Feedback structure
+- [Configuration Reference](/deployment/configuration) - Full CF parameters

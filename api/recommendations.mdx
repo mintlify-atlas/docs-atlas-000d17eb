@@ -1,0 +1,508 @@
+---
+title: 'Get Recommendations'
+description: 'Retrieve personalized and non-personalized recommendations'
+---
+
+## Get Recommendations for User
+
+Get personalized recommendations for a user using online recommendation.
+
+<CodeGroup>
+
+```bash cURL
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/recommend/user123?n=10"
+```
+
+```python Python
+import requests
+
+response = requests.get(
+    "http://localhost:8087/api/recommend/user123",
+    params={"n": 10},
+    headers={"X-API-Key": "your_api_key"}
+)
+
+item_ids = response.json()
+```
+
+</CodeGroup>
+
+### Endpoint
+
+```
+GET /api/recommend/{user-id}
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID to get recommendations for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of recommended items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter recommendations by category. Can be specified multiple times for multi-category filtering.
+</ParamField>
+
+<ParamField query="write-back-type" type="string">
+  Feedback type to write back when recommendations are shown (e.g., "read")
+</ParamField>
+
+<ParamField query="write-back-delay" type="string">
+  Delay before writing back feedback (e.g., "5m", "1h"). Format: `0h0m0s`
+</ParamField>
+
+### Headers
+
+<ParamField header="X-API-Version" type="string">
+  Set to "2" to return recommendation scores along with item IDs
+</ParamField>
+
+### Response (Default)
+
+```json
+[
+  "item456",
+  "item789",
+  "item123"
+]
+```
+
+### Response (X-API-Version: 2)
+
+```json
+[
+  {
+    "Id": "item456",
+    "Score": 0.95
+  },
+  {
+    "Id": "item789",
+    "Score": 0.87
+  },
+  {
+    "Id": "item123",
+    "Score": 0.82
+  }
+]
+```
+
+<ResponseField name="Id" type="string">
+  Item ID
+</ResponseField>
+
+<ResponseField name="Score" type="number">
+  Recommendation score (higher is better)
+</ResponseField>
+
+### Category Filtering
+
+```bash
+# Single category
+curl "http://localhost:8087/api/recommend/user123?category=electronics"
+
+# Multiple categories
+curl "http://localhost:8087/api/recommend/user123?category=electronics&category=smartphones"
+```
+
+### Write-Back Example
+
+Automatically record that the user saw these recommendations:
+
+```bash
+curl "http://localhost:8087/api/recommend/user123?n=10&write-back-type=read&write-back-delay=5m"
+```
+
+This creates feedback of type "read" with a 5-minute delay, useful for tracking impressions.
+
+## Get Collaborative Filtering Recommendations
+
+Get cached collaborative filtering recommendations (offline recommendations).
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/collaborative-filtering/user123?n=10"
+```
+
+### Endpoint
+
+```
+GET /api/collaborative-filtering/{user-id}
+```
+
+### Path Parameters
+
+<ParamField path="user-id" type="string" required>
+  User ID to get recommendations for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter by category
+</ParamField>
+
+<ParamField query="user-id" type="string">
+  Remove items already seen by this user
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item456",
+    "Score": 0.92
+  },
+  {
+    "Id": "item789",
+    "Score": 0.85
+  }
+]
+```
+
+<Note>
+Collaborative filtering recommendations are pre-computed offline and cached. They may not reflect the very latest user interactions.
+</Note>
+
+## Get Latest Items
+
+Retrieve the most recently published items.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/latest?n=20&category=electronics"
+```
+
+### Endpoint
+
+```
+GET /api/latest
+```
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter by category
+</ParamField>
+
+<ParamField query="user-id" type="string">
+  Remove items already seen by this user
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item999",
+    "Score": 1705318200
+  },
+  {
+    "Id": "item888",
+    "Score": 1705231800
+  }
+]
+```
+
+<Note>
+The Score field contains the Unix timestamp of when the item was published.
+</Note>
+
+## Get Non-Personalized Recommendations
+
+Retrieve non-personalized recommendations like popular items or trending items.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/non-personalized/popular?n=10"
+```
+
+### Endpoint
+
+```
+GET /api/non-personalized/{name}
+```
+
+### Path Parameters
+
+<ParamField path="name" type="string" required>
+  Name of the non-personalized recommendation type (configured in config.toml)
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter by category
+</ParamField>
+
+<ParamField query="user-id" type="string">
+  Remove items already seen by this user
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item456",
+    "Score": 150.5
+  },
+  {
+    "Id": "item789",
+    "Score": 142.3
+  }
+]
+```
+
+### Configuration
+
+Define non-personalized recommendations in your config:
+
+```toml
+[[recommend.non_personalized]]
+name = "popular"
+metric = "popularity"
+window = "168h"  # 7 days
+```
+
+## Get Item-to-Item Recommendations
+
+Get items similar to a given item ("Users who viewed this also viewed...").
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/item-to-item/similar/item123?n=10"
+```
+
+### Endpoint
+
+```
+GET /api/item-to-item/{name}/{item-id}
+```
+
+### Path Parameters
+
+<ParamField path="name" type="string" required>
+  Name of the item-to-item recommendation type (configured in config.toml)
+</ParamField>
+
+<ParamField path="item-id" type="string" required>
+  Source item ID to find similar items for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+<ParamField query="category" type="string">
+  Filter by category
+</ParamField>
+
+<ParamField query="user-id" type="string">
+  Remove items already seen by this user
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item456",
+    "Score": 0.89
+  },
+  {
+    "Id": "item789",
+    "Score": 0.76
+  }
+]
+```
+
+## Get User-to-User Recommendations
+
+Get users similar to a given user.
+
+```bash
+curl -H "X-API-Key: your_api_key" \
+  "http://localhost:8087/api/user-to-user/similar/user123?n=10"
+```
+
+### Endpoint
+
+```
+GET /api/user-to-user/{name}/{user-id}
+```
+
+### Path Parameters
+
+<ParamField path="name" type="string" required>
+  Name of the user-to-user recommendation type (configured in config.toml)
+</ParamField>
+
+<ParamField path="user-id" type="string" required>
+  Source user ID to find similar users for
+</ParamField>
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of users to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "user456",
+    "Score": 0.85
+  },
+  {
+    "Id": "user789",
+    "Score": 0.72
+  }
+]
+```
+
+## Get Session Recommendations
+
+Get recommendations based on a session without a logged-in user.
+
+```bash
+curl -X POST http://localhost:8087/api/session/recommend?n=10 \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your_api_key" \
+  -d '[
+    {
+      "FeedbackType": "click",
+      "UserId": "",
+      "ItemId": "item123",
+      "Timestamp": "2024-01-15T10:30:00Z"
+    },
+    {
+      "FeedbackType": "click",
+      "UserId": "",
+      "ItemId": "item456",
+      "Timestamp": "2024-01-15T10:31:00Z"
+    }
+  ]'
+```
+
+### Endpoint
+
+```
+POST /api/session/recommend
+```
+
+### Query Parameters
+
+<ParamField query="n" type="integer" default="10">
+  Number of items to return
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Offset for pagination
+</ParamField>
+
+### Request Body
+
+Array of feedback objects representing the session:
+
+<ParamField body="FeedbackType" type="string" required>
+  Feedback type
+</ParamField>
+
+<ParamField body="ItemId" type="string" required>
+  Item ID from the session
+</ParamField>
+
+<ParamField body="UserId" type="string">
+  Can be empty for anonymous sessions
+</ParamField>
+
+<ParamField body="Timestamp" type="string">
+  When the interaction occurred
+</ParamField>
+
+### Response
+
+```json
+[
+  {
+    "Id": "item789",
+    "Score": 1.85
+  },
+  {
+    "Id": "item999",
+    "Score": 1.42
+  }
+]
+```
+
+<Note>
+Session recommendations use item-to-item similarity to recommend items based on the current session's interactions.
+</Note>
+
+## Recommendation Strategies
+
+Gorse uses online recommendation that combines multiple strategies:
+
+1. **Collaborative Filtering**: User-based recommendations from model
+2. **Item-to-Item**: Similar items to what the user interacted with
+3. **Latest Items**: Recently published items
+4. **Popular Items**: Trending items
+
+The system automatically blends these strategies for optimal recommendations.
+
+## Filtering Read Items
+
+By default, recommendations exclude items the user has already interacted with. To include them, configure:
+
+```toml
+[recommend]
+filter_read = false
+```

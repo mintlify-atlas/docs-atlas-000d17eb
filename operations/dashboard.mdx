@@ -1,0 +1,352 @@
+---
+title: Dashboard
+description: Use the Gorse GUI dashboard for monitoring and management
+---
+
+The Gorse dashboard provides a web-based interface for monitoring system status, managing configurations, and analyzing recommendation performance.
+
+## Accessing the Dashboard
+
+The dashboard is served by the master node on its HTTP port (default: 8088):
+
+```
+http://<master-host>:8088/
+```
+
+## Authentication
+
+Gorse supports multiple authentication methods for dashboard access.
+
+### Basic Authentication
+
+Configure username and password in the config file:
+
+```toml config.toml
+[master]
+dashboard_user_name = "admin"
+dashboard_password = "your_secure_password"
+```
+
+Or set via environment variables:
+
+```bash
+export GORSE_DASHBOARD_USER_NAME="admin"
+export GORSE_DASHBOARD_PASSWORD="your_secure_password"
+```
+
+### OAuth 2.0 / OIDC
+
+Integrate with identity providers like Auth0, Okta, or Keycloak:
+
+```toml config.toml
+[oidc]
+enable = true
+issuer = "https://your-domain.auth0.com/"
+client_id = "your_client_id"
+client_secret = "your_client_secret"
+redirect_url = "http://localhost:8088/callback/oauth2"
+```
+
+Environment variables:
+
+```bash
+export GORSE_OIDC_ENABLE=true
+export GORSE_OIDC_ISSUER="https://your-domain.auth0.com/"
+export GORSE_OIDC_CLIENT_ID="your_client_id"
+export GORSE_OIDC_CLIENT_SECRET="your_client_secret"
+export GORSE_OIDC_REDIRECT_URL="http://localhost:8088/callback/oauth2"
+```
+
+<Note>
+The `redirect_url` must end with `/callback/oauth2`. This is validated in the configuration (`config/config.go:394`).
+</Note>
+
+### Session Management
+
+The dashboard uses secure cookies for session management. Sessions are created on successful login at `/login` and destroyed at `/logout` (`master/rest.go:271-272`).
+
+## Dashboard Features
+
+### Overview Page
+
+Displays system-wide statistics:
+
+- **Users**: Total, active, and inactive user counts
+- **Items**: Total, active, and inactive item counts  
+- **Feedback**: Total feedback, positive/negative counts
+- **Labels**: User and item label counts
+
+Accessed via: `GET /api/dashboard/stats`
+
+### Cluster Status
+
+View connected nodes in the cluster:
+
+- Master node status and configuration
+- Server nodes and their health
+- Worker nodes and task assignments
+
+Accessed via: `GET /api/dashboard/cluster` (`master/rest.go:92-96`)
+
+### Model Performance
+
+Track recommendation model metrics:
+
+- **Collaborative Filtering**: NDCG@10, Precision@10, Recall@10
+- **Ranking Model**: Precision, Recall, AUC
+- **Model Training**: Fit time, search time
+- **Neighbor Updates**: User and item neighbor counts
+
+These metrics are available as time series data via: `GET /api/dashboard/timeseries/{name}` (`master/rest.go:133-139`)
+
+### Tasks & Progress
+
+Monitor running tasks:
+
+- Dataset loading progress
+- Model fitting status
+- Neighbor finding operations
+- Cache scanning
+
+Accessed via: `GET /api/dashboard/tasks` (`master/rest.go:127-132`)
+
+### User Management
+
+- Browse users with pagination: `GET /api/dashboard/users`
+- View individual user details: `GET /api/dashboard/user/{user-id}`
+- View user feedback history: `GET /api/dashboard/user/{user-id}/feedback/`
+
+### Recommendations Preview
+
+Test recommendations directly from the dashboard:
+
+- **Final Recommendations**: `GET /api/dashboard/recommend/{user-id}`
+- **Collaborative Filtering**: `GET /api/dashboard/recommend/{user-id}/collaborative`
+- **Item-to-Item**: `GET /api/dashboard/item-to-item/{name}/{item-id}`
+- **User-to-User**: `GET /api/dashboard/user-to-user/{name}/{user-id}`
+- **Non-Personalized**: `GET /api/dashboard/non-personalized/{name}`
+- **Latest Items**: `GET /api/dashboard/latest`
+
+All recommendation endpoints support:
+- `category` query parameter for filtering
+- `n` parameter for result count
+- `offset` parameter for pagination
+
+### Configuration Management
+
+View and update system configuration:
+
+- **Get Config**: `GET /api/dashboard/config` (`master/rest.go:107-111`)
+- **Update Config**: `POST /api/dashboard/config` (`master/rest.go:102-106`)
+- **Config Schema**: `GET /api/dashboard/config/schema` (`master/rest.go:116-120`)
+- **Delete Config**: `DELETE /api/dashboard/config` (`master/rest.go:112-115`)
+
+<Warning>
+Configuration changes require careful validation. Use the schema endpoint to understand valid configuration options.
+</Warning>
+
+### Categories
+
+View all item categories in the system:
+
+```
+GET /api/dashboard/categories
+```
+
+Returns an array of category strings used for item filtering (`master/rest.go:97-101`).
+
+### External Recommenders
+
+Test external recommendation scripts:
+
+```
+GET /api/dashboard/external?script=<base64-encoded-script>&user-id=<user-id>
+```
+
+Preview recommendations from custom external scripts (`master/rest.go:236-242`).
+
+### Ranker Prompt Testing
+
+Test LLM ranker prompts:
+
+```
+GET /api/dashboard/ranker/prompt?query-template=<base64>&document-template=<base64>&user-id=<user-id>
+```
+
+Returns the rendered query and document templates for the ranker (`master/rest.go:243-250`).
+
+## Data Management
+
+### Bulk Operations
+
+The dashboard provides endpoints for bulk data import/export:
+
+- **Users**: `POST/GET /api/bulk/users`
+- **Items**: `POST/GET /api/bulk/items`
+- **Feedback**: `POST/GET /api/bulk/feedback`
+
+These endpoints support JSON streaming for efficient handling of large datasets (`master/rest.go:275-277`).
+
+### Database Operations
+
+- **Purge**: Clear all data: `POST /api/purge` (`master/rest.go:274`)
+- **Dump**: Export full database: `GET /api/dump` (`master/rest.go:278`)
+- **Restore**: Import database dump: `POST /api/restore` (`master/rest.go:279`)
+
+<Warning>
+Purge operation is irreversible. Always backup your data before purging.
+</Warning>
+
+## Security Considerations
+
+### HTTPS/TLS
+
+Enable SSL for the dashboard in production:
+
+```toml config.toml
+[master]
+ssl_mode = true
+ssl_cert = "/path/to/cert.pem"
+ssl_key = "/path/to/key.pem"
+ssl_ca = "/path/to/ca.pem"  # Optional
+```
+
+### API Key Protection
+
+Protect dashboard API endpoints with an admin API key:
+
+```toml config.toml
+[master]
+admin_api_key = "your_admin_api_key"
+```
+
+Include the key in requests:
+
+```bash
+curl -H "X-API-Key: your_admin_api_key" \
+  http://localhost:8088/api/dashboard/stats
+```
+
+### Redacted Mode
+
+Hide sensitive configuration values in the dashboard:
+
+```toml config.toml
+[master]
+dashboard_redacted = true
+```
+
+This prevents API keys, passwords, and connection strings from being displayed (`config/config.go:142`).
+
+### CORS Configuration
+
+Configure allowed origins and methods:
+
+```toml config.toml
+[master]
+http_cors_domains = ["https://your-domain.com", "https://another-domain.com"]
+http_cors_methods = ["GET", "POST", "PUT", "DELETE", "PATCH"]
+```
+
+Defaults to:
+- Domains: `[".*"]` (all origins)
+- Methods: `["GET", "POST", "PUT", "DELETE", "PATCH"]`
+
+(`config/config.go:465-466`)
+
+## Customization
+
+The dashboard is served as a single-page application. The static files are embedded in the binary (`master/rest.go:292-298`).
+
+For custom branding or features, you can:
+
+1. Fork the [dashboard repository](https://github.com/gorse-io/dashboard)
+2. Build your customized version
+3. Replace the embedded assets in the Gorse build
+
+## Programmatic Access
+
+All dashboard features are accessible via REST API. Use the dashboard's network inspector to discover API endpoints, or refer to the OpenAPI specification.
+
+Example using curl:
+
+```bash
+# Get system stats
+curl http://localhost:8088/api/dashboard/stats
+
+# Get user recommendations
+curl http://localhost:8088/api/dashboard/recommend/user123?n=10
+
+# View cluster status
+curl http://localhost:8088/api/dashboard/cluster
+```
+
+Example using Python:
+
+```python
+import requests
+
+base_url = "http://localhost:8088"
+
+# Get stats
+stats = requests.get(f"{base_url}/api/dashboard/stats").json()
+print(f"Total users: {stats['users_total']}")
+
+# Get recommendations
+recs = requests.get(
+    f"{base_url}/api/dashboard/recommend/user123",
+    params={"n": 10, "category": "movies"}
+).json()
+
+for item in recs:
+    print(f"Item: {item['item_id']}, Score: {item['score']}")
+```
+
+## Troubleshooting
+
+### Dashboard Not Loading
+
+Check that the master node is running:
+
+```bash
+curl http://localhost:8088/api/dashboard/cluster
+```
+
+Verify HTTP server configuration:
+
+```toml
+[master]
+http_host = "0.0.0.0"  # Listen on all interfaces
+http_port = 8088
+```
+
+### Authentication Failures
+
+For basic auth, verify credentials match configuration:
+
+```bash
+curl -u admin:password http://localhost:8088/
+```
+
+For OIDC, verify:
+- Issuer URL is accessible
+- Client ID and secret are correct
+- Redirect URL matches exactly (must end with `/callback/oauth2`)
+
+### Empty Data
+
+If the dashboard shows no data:
+
+1. Verify database connection in logs
+2. Check that data has been inserted via API
+3. Ensure master node has completed initial data loading
+4. Review task status at `/api/dashboard/tasks`
+
+### CORS Errors
+
+If accessing from a web app, configure CORS:
+
+```toml
+[master]
+http_cors_domains = ["https://your-app.com"]
+```
