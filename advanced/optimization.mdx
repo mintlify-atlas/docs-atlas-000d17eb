@@ -161,7 +161,7 @@ This prevents overfitting to the training data.
 
 Optimization is computationally expensive:
 
-```
+```text
 Time = optimize_trials × fit_epoch × (training_time_per_epoch)
 ```
 
@@ -215,7 +215,7 @@ tail -f /var/log/gorse/master.log | grep "optimize"
 
 Log output:
 
-```
+```text
 [INFO] start optimization
 [DEBUG] trial 1/100: NDCG@10=0.3421 params={lr:0.01 reg:0.001 init_std_dev:0.05}
 [DEBUG] trial 2/100: NDCG@10=0.3598 params={lr:0.005 reg:0.01 init_std_dev:0.01}

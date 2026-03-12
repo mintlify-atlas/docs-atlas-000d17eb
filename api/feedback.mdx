@@ -58,7 +58,7 @@ response = requests.post(
 
 ### Endpoint
 
-```
+```json
 POST /api/feedback
 ```
 
@@ -124,7 +124,7 @@ curl -X PUT http://localhost:8087/api/feedback \
 
 ### Endpoint
 
-```
+```json
 PUT /api/feedback
 ```
 
@@ -156,7 +156,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```json
 GET /api/feedback
 ```
 
@@ -208,7 +208,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```json
 GET /api/feedback/{feedback-type}
 ```
 
@@ -243,7 +243,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/user/{user-id}/feedback
 ```
 
@@ -280,7 +280,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/user/{user-id}/feedback/{feedback-type}
 ```
 
@@ -309,7 +309,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/item/{item-id}/feedback/
 ```
 
@@ -334,7 +334,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/item/{item-id}/feedback/{feedback-type}
 ```
 
@@ -363,7 +363,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/feedback/{user-id}/{item-id}
 ```
 
@@ -392,7 +392,7 @@ curl -H "X-API-Key: your_api_key" \
 
 ### Endpoint
 
-```
+```text
 GET /api/feedback/{feedback-type}/{user-id}/{item-id}
 ```
 
@@ -435,7 +435,7 @@ curl -X DELETE http://localhost:8087/api/feedback/user123/item456 \
 
 ### Endpoint
 
-```
+```text
 DELETE /api/feedback/{user-id}/{item-id}
 ```
 
@@ -458,7 +458,7 @@ curl -X DELETE http://localhost:8087/api/feedback/click/user123/item456 \
 
 ### Endpoint
 
-```
+```text
 DELETE /api/feedback/{feedback-type}/{user-id}/{item-id}
 ```
 

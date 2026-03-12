@@ -9,7 +9,7 @@ The Gorse dashboard provides a web-based interface for monitoring system status,
 
 The dashboard is served by the master node on its HTTP port (default: 8088):
 
-```
+```text
 http://<master-host>:8088/
 ```
 
@@ -149,7 +149,7 @@ Configuration changes require careful validation. Use the schema endpoint to und
 
 View all item categories in the system:
 
-```
+```text
 GET /api/dashboard/categories
 ```
 
@@ -159,7 +159,7 @@ Returns an array of category strings used for item filtering (`master/rest.go:97
 
 Test external recommendation scripts:
 
-```
+```text
 GET /api/dashboard/external?script=<base64-encoded-script>&user-id=<user-id>
 ```
 
@@ -169,7 +169,7 @@ Preview recommendations from custom external scripts (`master/rest.go:236-242`).
 
 Test LLM ranker prompts:
 
-```
+```text
 GET /api/dashboard/ranker/prompt?query-template=<base64>&document-template=<base64>&user-id=<user-id>
 ```
 

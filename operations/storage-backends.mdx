@@ -48,7 +48,7 @@ export GORSE_CACHE_STORE="redis://localhost:6379/0"
 
 ### Connection String Format
 
-```
+```text
 mysql://[user[:password]@][tcp(host:port)]/database[?param=value]
 ```
 
@@ -118,7 +118,7 @@ conn_max_lifetime = "30m"
 
 ### Connection String Format
 
-```
+```text
 postgres://[user[:password]@][host][:port]/database[?param=value]
 postgresql://[user[:password]@][host][:port]/database[?param=value]
 ```
@@ -181,7 +181,7 @@ conn_max_lifetime = "5m"
 
 ### Connection String Format
 
-```
+```text
 mongodb://[user:password@]host[:port][,host[:port]...][/database][?options]
 mongodb+srv://[user:password@]host[/database][?options]
 ```
@@ -259,7 +259,7 @@ Indexes are automatically created on:
 
 ### Connection String Format
 
-```
+```text
 clickhouse://[user[:password]@]host[:port]/database
 chhttp://host[:port]/database[?param=value]
 chhttps://host[:port]/database[?param=value]
@@ -294,7 +294,7 @@ ClickHouse is best suited for read-heavy analytical workloads. For transactional
 
 ### Connection String Format
 
-```
+```text
 redis://[user:password@]host[:port][/database]
 rediss://[user:password@]host[:port][/database]  # TLS
 redis+cluster://[user:password@]host[:port]
@@ -365,7 +365,7 @@ SQLite is for development and testing only. Do not use in production.
 
 ### Connection String Format
 
-```
+```text
 sqlite://path/to/database.db
 ```
 

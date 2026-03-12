@@ -425,7 +425,7 @@ All components run in a single process:
 
 ### Small Deployment (< 100K users)
 
-```
+```text
 ┌─────────────┐
 │   Master    │  (1 instance)
 │   :8086     │
@@ -449,7 +449,7 @@ All components run in a single process:
 
 ### Medium Deployment (100K - 1M users)
 
-```
+```text
 ┌─────────────┐
 │   Master    │  (1 instance, high memory)
 │   :8086     │
@@ -476,7 +476,7 @@ All components run in a single process:
 
 ### Large Deployment (> 1M users)
 
-```
+```text
 ┌─────────────┐     ┌─────────────┐
 │   Master    │────▶│   Redis     │
 │   :8086     │     │   Cluster   │

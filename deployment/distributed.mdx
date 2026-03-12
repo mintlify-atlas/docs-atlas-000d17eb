@@ -15,7 +15,7 @@ A distributed Gorse cluster consists of three types of nodes:
 - **Worker Nodes**: Execute model training and offline recommendation generation (horizontally scalable)
 - **Server Nodes**: Handle real-time API requests and serve recommendations (horizontally scalable)
 
-```
+```text
 ┌─────────────┐
 │   Master    │  Port 8086 (gRPC), 8088 (HTTP)
 └──────┬──────┘
@@ -199,7 +199,7 @@ sudo systemctl status gorse-master
 <Step title="Verify master is running">
 
 Check the dashboard at:
-```
+```text
 http://<master-host>:8088/
 ```
 

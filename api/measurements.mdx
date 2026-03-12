@@ -238,7 +238,7 @@ gorse_cf_recall
 
 Gorse exposes Prometheus metrics at:
 
-```
+```text
 GET /metrics
 ```
 
@@ -250,7 +250,7 @@ curl http://localhost:8087/metrics
 
 ### Response
 
-```
+```text
 # HELP gorse_rest_api_request_seconds Duration of REST API requests in seconds
 # TYPE gorse_rest_api_request_seconds histogram
 gorse_rest_api_request_seconds_bucket{le="0.005",method="GET /api/recommend/{user-id}"} 1234

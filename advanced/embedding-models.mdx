@@ -189,7 +189,7 @@ gorse-cli bench-embedding \
 
 The benchmark outputs evaluation metrics:
 
-```
+```text
 +----------------------------+----------+--------------+-----------+
 |    EMBEDDING MODEL         | NDCG@10  | PRECISION@10 | RECALL@10 |
 +----------------------------+----------+--------------+-----------+
@@ -307,7 +307,7 @@ column = "item.Labels.metadata.vectors.content_embedding"
 
 Gorse uses **Euclidean distance** for embedding similarity:
 
-```
+```text
 distance = sqrt(sum((a[i] - b[i])^2))
 similarity_score = 1 / (1 + distance)
 ```

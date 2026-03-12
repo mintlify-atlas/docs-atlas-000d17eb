@@ -30,7 +30,7 @@ similar_items = response.json()
 
 ### Endpoint
 
-```
+```text
 GET /api/item/{item-id}/neighbors/
 ```
 
@@ -197,7 +197,7 @@ curl -H "X-API-Key: your_api_key" \
 
 The API includes a `Last-Modified` header indicating when the item neighbors were last updated:
 
-```
+```text
 Last-Modified: Mon, 15 Jan 2024 10:30:00 GMT
 ```
 
@@ -236,13 +236,13 @@ Returned when no item-to-item recommendation is configured.
 
 The following endpoint is deprecated but still supported:
 
-```
+```text
 GET /api/item/{item-id}/neighbors/{category}
 ```
 
 Use the query parameter version instead:
 
-```
+```text
 GET /api/item/{item-id}/neighbors/?category={category}
 ```
 

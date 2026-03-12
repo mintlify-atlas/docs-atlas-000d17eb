@@ -9,7 +9,7 @@ Collaborative filtering (CF) predicts user preferences by learning from collecti
 
 Collaborative filtering factorizes the user-item feedback matrix into two lower-dimensional matrices:
 
-```
+```text
 R ≈ U × I^T
 ```
 
@@ -20,7 +20,7 @@ Where:
 - **k**: Number of latent dimensions (hyperparameter)
 
 **Prediction Formula:**
-```
+```text
 score(user, item) = dot(user_vector, item_vector)
 ```
 
@@ -82,7 +82,7 @@ patience = 5             # Stop if no improvement for 5 epochs
 
 Gorse optimizes Bayesian Personalized Ranking (BPR) loss:
 
-```
+```text
 L = Σ -log(σ(score(u, i+) - score(u, i-))) + λ||Θ||²
 ```
 
@@ -191,7 +191,7 @@ This enables sub-millisecond retrieval even with millions of items.
 
 Measures ranking quality with position-based discounting:
 
-```
+```text
 NDCG@K = DCG@K / IDCG@K
 ```
 
@@ -204,7 +204,7 @@ Where:
 
 Fraction of top-K recommendations that are relevant:
 
-```
+```text
 Precision@K = (# relevant items in top-K) / K
 ```
 
@@ -212,7 +212,7 @@ Precision@K = (# relevant items in top-K) / K
 
 Fraction of all relevant items found in top-K:
 
-```
+```text
 Recall@K = (# relevant items in top-K) / (# total relevant items)
 ```
 
